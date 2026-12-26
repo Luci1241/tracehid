@@ -1,19 +1,25 @@
 import {
+  exportDiagnosticReport,
   getCaptureOptions,
   getDeviceInventory,
   listenInventoryChanged,
   listenTelemetryFrame,
   resetDeviceDiagnostics,
   selectDevice as apiSelectDevice,
+  setBounceThresholdMs as apiSetBounceThresholdMs,
   setCaptureOptions as apiSetCaptureOptions,
   setCircularityAxes as apiSetCircularityAxes,
   setDeviceAlias as apiSetDeviceAlias,
+  setDeviceHidden as apiSetDeviceHidden,
+  setXInputRumble as apiSetXInputRumble,
 } from "../api";
 import type {
   CaptureOptions,
   DeviceActivitySummary,
   DeviceSnapshot,
+  ExportFormat,
   LogicalDeviceInfo,
+  OverviewDeviceCard,
   ResetScope,
 } from "../types";
 
@@ -21,11 +27,13 @@ export class InputStore {
   devices = $state.raw<LogicalDeviceInfo[]>([]);
   selectedDeviceId = $state<string | null>(null);
   activities = $state.raw<Map<string, DeviceActivitySummary>>(new Map());
+  overviewCards = $state.raw<Map<string, OverviewDeviceCard>>(new Map());
   snapshot = $state.raw<DeviceSnapshot | null>(null);
   options = $state<CaptureOptions>({
     backgroundMouseKeyboard: true,
     rawLogEnabled: false,
     mockModeEnabled: false,
+    overviewMode: false,
   });
   initialized = $state(false);
   toast = $state<string | null>(null);
@@ -61,8 +69,13 @@ export class InputStore {
     }
 
     this.devices = next;
-    if (!this.selectedDeviceId || !nextIds.has(this.selectedDeviceId)) {
-      const fallback = next[0]?.id ?? null;
+    const current = next.find((d) => d.id === this.selectedDeviceId);
+    if (!current || current.isHidden) {
+      const fallback =
+        next.find((d) => d.isInputDevice && !d.isHidden)?.id ??
+        next.find((d) => !d.isHidden)?.id ??
+        next[0]?.id ??
+        null;
       this.selectedDeviceId = fallback;
       void apiSelectDevice(fallback);
     }
@@ -83,6 +96,13 @@ export class InputStore {
         map.set(a.deviceId, a);
       }
       this.activities = map;
+      if (frame.overviewCards.length > 0) {
+        const ov = new Map<string, OverviewDeviceCard>();
+        for (const card of frame.overviewCards) {
+          ov.set(card.deviceId, card);
+        }
+        this.overviewCards = ov;
+      }
       if (
         frame.selectedSnapshot &&
         frame.selectedSnapshot.deviceId === this.selectedDeviceId
@@ -109,6 +129,37 @@ export class InputStore {
     const updated = await apiSetDeviceAlias(hardwareKey, alias);
     this.applyInventory(updated, false);
     this.showToast(alias ? `Alias saved: ${alias}` : "Custom alias cleared");
+  }
+
+  async setHidden(hardwareKey: string, hidden: boolean) {
+    const updated = await apiSetDeviceHidden(hardwareKey, hidden);
+    this.applyInventory(updated, false);
+    this.showToast(hidden ? "Device hidden (restore from sidebar footer)" : "Device restored");
+  }
+
+  async setBounceThreshold(thresholdMs: number) {
+    if (!this.selectedDeviceId) return;
+    await apiSetBounceThresholdMs(this.selectedDeviceId, thresholdMs);
+  }
+
+  async setRumble(deviceId: string, leftPct: number, rightPct: number) {
+    try {
+      await apiSetXInputRumble(deviceId, leftPct, rightPct);
+    } catch (err) {
+      this.showToast(`Rumble error: ${String(err)}`);
+    }
+  }
+
+  async exportReport(format: ExportFormat) {
+    if (!this.selectedDeviceId) return;
+    try {
+      const res = await exportDiagnosticReport(this.selectedDeviceId, format);
+      if (res) {
+        this.showToast(`Saved ${format.toUpperCase()} report: ${res.path}`);
+      }
+    } catch (err) {
+      this.showToast(`Export failed: ${String(err)}`);
+    }
   }
 
   async updateOptions(patch: Partial<CaptureOptions>) {

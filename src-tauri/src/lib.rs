@@ -1,5 +1,6 @@
 pub mod backends;
 pub mod engine;
+pub mod export;
 pub mod model;
 pub mod naming;
 pub mod telemetry;
@@ -7,6 +8,7 @@ pub mod telemetry;
 use tauri::{Emitter, Manager, State};
 
 use crate::engine::AppEngine;
+use crate::export::{ExportFormat, ExportResult};
 use crate::model::{CaptureOptions, LogicalDeviceInfo, ResetScope};
 
 #[tauri::command]
@@ -29,6 +31,73 @@ fn set_device_alias(
     let inv = engine.state.lock().set_alias(&hardware_key, alias);
     let _ = app.emit("device-inventory-changed", inv.clone());
     inv
+}
+
+#[tauri::command]
+fn set_device_hidden(
+    app: tauri::AppHandle,
+    engine: State<'_, AppEngine>,
+    hardware_key: String,
+    hidden: bool,
+) -> Vec<LogicalDeviceInfo> {
+    let inv = engine.state.lock().set_hidden(&hardware_key, hidden);
+    let _ = app.emit("device-inventory-changed", inv.clone());
+    inv
+}
+
+#[tauri::command]
+fn set_bounce_threshold_ms(
+    engine: State<'_, AppEngine>,
+    device_id: String,
+    threshold_ms: u32,
+) {
+    engine
+        .state
+        .lock()
+        .set_bounce_threshold_ms(&device_id, threshold_ms);
+}
+
+#[tauri::command]
+fn set_xinput_rumble(
+    engine: State<'_, AppEngine>,
+    device_id: String,
+    left_pct: u8,
+    right_pct: u8,
+) -> Result<(), String> {
+    let slot = engine
+        .state
+        .lock()
+        .xinput_slot_for_device(&device_id)
+        .ok_or_else(|| "Device is not mapped to an XInput controller slot".to_string())?;
+    #[cfg(windows)]
+    {
+        crate::backends::windows::xinput::set_vibration(slot, left_pct, right_pct)?;
+        if left_pct > 0 || right_pct > 0 {
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                let _ = crate::backends::windows::xinput::set_vibration(slot, 0, 0);
+            });
+        }
+        Ok(())
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (slot, left_pct, right_pct);
+        Err("XInput rumble is only supported on Windows".to_string())
+    }
+}
+
+#[tauri::command]
+fn export_diagnostic_report(
+    engine: State<'_, AppEngine>,
+    device_id: String,
+    format: ExportFormat,
+) -> Result<ExportResult, String> {
+    #[cfg(windows)]
+    let now_us = crate::backends::windows::monotonic_now_us();
+    #[cfg(not(windows))]
+    let now_us = 0u64;
+    engine.state.lock().export_report(&device_id, format, now_us)
 }
 
 #[tauri::command]
@@ -97,10 +166,14 @@ pub fn run() {
             get_device_inventory,
             select_device,
             set_device_alias,
+            set_device_hidden,
             get_capture_options,
             set_capture_options,
             reset_device_diagnostics,
             set_circularity_axes,
+            set_bounce_threshold_ms,
+            set_xinput_rumble,
+            export_diagnostic_report,
         ])
         .run(tauri::generate_context!())
         .expect("error while running TraceHID");

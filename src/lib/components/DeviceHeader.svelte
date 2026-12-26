@@ -1,13 +1,20 @@
 <script lang="ts">
   import { tick } from "svelte";
   import { categoryLabel, nameSourceLabel } from "../format";
-  import type { CaptureOptions, LogicalDeviceInfo, ResetScope } from "../types";
+  import type {
+    CaptureOptions,
+    ExportFormat,
+    LogicalDeviceInfo,
+    ResetScope,
+  } from "../types";
 
   let {
     device,
     options,
     renameTrigger = 0,
     onSaveAlias,
+    onToggleHidden,
+    onExport,
     onUpdateOptions,
     onReset,
   }: {
@@ -15,6 +22,8 @@
     options: CaptureOptions;
     renameTrigger?: number;
     onSaveAlias: (hardwareKey: string, alias: string | null) => void;
+    onToggleHidden: (hardwareKey: string, hidden: boolean) => void;
+    onExport: (format: ExportFormat) => void;
     onUpdateOptions: (patch: Partial<CaptureOptions>) => void;
     onReset: (scope: ResetScope) => void;
   } = $props();
@@ -157,8 +166,35 @@
       <button
         type="button"
         class="btn"
+        onclick={() => onToggleHidden(device.hardwareKey, !device.isHidden)}
+        title="Hide this device from the default sidebar (restore from sidebar footer)"
+      >
+        {device.isHidden ? "Unhide" : "Hide"}
+      </button>
+
+      <button
+        type="button"
+        class="btn"
+        onclick={() => onExport("json")}
+        title="Export full diagnostic snapshot to Downloads as JSON"
+      >
+        JSON
+      </button>
+
+      <button
+        type="button"
+        class="btn"
+        onclick={() => onExport("csv")}
+        title="Export telemetry & raw packet log to Downloads as CSV"
+      >
+        CSV
+      </button>
+
+      <button
+        type="button"
+        class="btn"
         onclick={() => onReset("all")}
-        title="Reset polling, circularity, seen buttons, and observed axis min/max"
+        title="Reset polling, circularity, seen buttons, labs, and observed axis min/max"
       >
         Reset All
       </button>

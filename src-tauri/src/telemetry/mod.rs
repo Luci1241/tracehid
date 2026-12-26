@@ -1,4 +1,5 @@
 pub mod axis;
+pub mod labs;
 pub mod polling;
 pub mod ring;
 
@@ -6,9 +7,10 @@ use std::collections::HashMap;
 
 use crate::model::{
     AxisState, DeviceActivitySummary, DeviceSnapshot, HatState, KeyEntry, KeyboardState,
-    MouseState, RawPacketEntry, ResetScope, TelemetryFrame,
+    MouseState, OverviewAxisMini, OverviewDeviceCard, RawPacketEntry, ResetScope, TelemetryFrame,
 };
 use axis::{normalize_axis, CircularityTracker};
+use labs::DeviceLabs;
 use polling::PollingTracker;
 use ring::RingBuffer;
 
@@ -68,6 +70,7 @@ pub struct DeviceTelemetry {
     circularity: Option<CircularityTracker>,
     mouse: Option<MouseState>,
     keyboard: Option<KeyboardState>,
+    labs: DeviceLabs,
     raw_packets: RingBuffer<RawPacketEntry>,
     raw_seq: u64,
     last_timestamp_us: u64,
@@ -89,6 +92,7 @@ impl DeviceTelemetry {
             circularity: None,
             mouse: None,
             keyboard: None,
+            labs: DeviceLabs::default(),
             raw_packets: RingBuffer::with_capacity(RAW_PACKET_RING_CAPACITY),
             raw_seq: 0,
             last_timestamp_us: 0,
@@ -124,6 +128,7 @@ impl DeviceTelemetry {
                 if let Some(k) = &mut self.keyboard {
                     k.max_rollover_seen = k.active_keys.len();
                 }
+                self.labs.reset();
                 self.raw_packets.clear();
             }
             ResetScope::Circularity => {
@@ -144,10 +149,17 @@ impl DeviceTelemetry {
                     axis.observed_max = axis.raw;
                 }
             }
+            ResetScope::Labs => {
+                self.labs.reset();
+            }
             ResetScope::RawLog => {
                 self.raw_packets.clear();
             }
         }
+    }
+
+    pub fn set_bounce_threshold_ms(&mut self, threshold_ms: u32) {
+        self.labs.bounce.set_threshold_ms(threshold_ms);
     }
 
     pub fn set_circularity_axes(&mut self, x_axis_id: u32, y_axis_id: u32) {
@@ -173,6 +185,9 @@ impl DeviceTelemetry {
 
         for a in axes {
             let norm = normalize_axis(a.raw, a.logical_min, a.logical_max, a.bipolar);
+            self.labs
+                .deadzone
+                .record_axis(a.id, &a.name, norm, a.bipolar);
             if let Some(&idx) = self.axis_index.get(&a.id) {
                 let state = &mut self.axes[idx];
                 state.raw = a.raw;
@@ -259,6 +274,16 @@ impl DeviceTelemetry {
                 self.buttons_latched[word] |= 1u64 << bit;
             }
         }
+        // Track press/release transitions for debounce lab (buttons 1..=16)
+        for btn in 1..=16u16 {
+            let zero = (btn - 1) as usize;
+            let bit = 1u64 << zero;
+            let was_down = (self.buttons_pressed[0] & bit) != 0;
+            let is_down = (new_pressed[0] & bit) != 0;
+            if is_down != was_down {
+                self.labs.bounce.record_transition(btn, is_down, timestamp_us);
+            }
+        }
         self.buttons_pressed = new_pressed;
 
         if log_raw && !raw_bytes.is_empty() {
@@ -320,19 +345,25 @@ impl DeviceTelemetry {
             0.0
         };
 
-        // Mirror held mouse buttons into the standard button tracker (M1..M5)
+        // Mirror held mouse buttons into the standard button tracker (M1..M5) + bounce lab
         self.ensure_button_count(5);
         let mut new_pressed = [0u64; 4];
         for bit in 0..5u16 {
-            if (mask & (1 << bit)) != 0 {
-                let zero = bit as usize;
-                let word = zero / 64;
-                let b = zero % 64;
-                new_pressed[word] |= 1u64 << b;
-                if (self.buttons_pressed[word] & (1u64 << b)) == 0 {
+            let zero = bit as usize;
+            let b = zero % 64;
+            let was_down = (self.buttons_pressed[0] & (1u64 << b)) != 0;
+            let is_down = (mask & (1 << bit)) != 0;
+            if is_down != was_down {
+                self.labs
+                    .bounce
+                    .record_transition(bit + 1, is_down, timestamp_us);
+            }
+            if is_down {
+                new_pressed[0] |= 1u64 << b;
+                if !was_down {
                     self.button_press_counts[zero] = self.button_press_counts[zero].saturating_add(1);
                 }
-                self.buttons_latched[word] |= 1u64 << b;
+                self.buttons_latched[0] |= 1u64 << b;
             }
         }
         self.buttons_pressed = new_pressed;
@@ -367,6 +398,7 @@ impl DeviceTelemetry {
         let kb = self.keyboard.get_or_insert_with(KeyboardState::default);
         kb.last_interval_us = delta_us;
         kb.last_key_label = Some(label.clone());
+        self.labs.key_timing.record_key(vkey, is_down, timestamp_us);
 
         if is_down {
             if !kb.active_keys.iter().any(|k| k.vkey == vkey && k.scancode == scancode) {
@@ -448,6 +480,55 @@ impl DeviceTelemetry {
         }
     }
 
+    pub fn overview_card(&self, now_us: u64) -> OverviewDeviceCard {
+        let age_us = now_us.saturating_sub(self.last_timestamp_us);
+        let active = self.last_timestamp_us > 0 && age_us <= ACTIVITY_WINDOW_US;
+        let mut pressed = Vec::new();
+        for zero in 0..self.button_count.min(MAX_BUTTONS) {
+            let word = zero / 64;
+            let bit = zero % 64;
+            if (self.buttons_pressed[word] & (1u64 << bit)) != 0 {
+                pressed.push((zero + 1) as u16);
+                if pressed.len() >= 8 {
+                    break;
+                }
+            }
+        }
+        let axes = self
+            .axes
+            .iter()
+            .take(6)
+            .map(|a| OverviewAxisMini {
+                name: a.name.clone(),
+                normalized: a.normalized,
+                bipolar: a.bipolar,
+            })
+            .collect();
+        let active_keys = self
+            .keyboard
+            .as_ref()
+            .map(|kb| {
+                kb.active_keys
+                    .iter()
+                    .take(6)
+                    .map(|k| k.label.clone())
+                    .collect()
+            })
+            .unwrap_or_default();
+
+        OverviewDeviceCard {
+            device_id: self.device_id.clone(),
+            active,
+            polling_hz: self.polling.quick_rate_hz(now_us),
+            axes,
+            buttons_pressed: pressed,
+            hats: self.hats.clone(),
+            active_keys,
+            mouse_velocity_px_s: self.mouse.as_ref().map(|m| m.velocity_px_s),
+            total_packets: self.polling.snapshot(now_us).total_packets,
+        }
+    }
+
     pub fn snapshot(&self, now_us: u64, include_raw_log: bool) -> DeviceSnapshot {
         let mut buttons_pressed = Vec::new();
         let mut buttons_latched = Vec::new();
@@ -475,6 +556,7 @@ impl DeviceTelemetry {
             circularity: self.circularity.as_ref().map(|c| c.snapshot()),
             mouse: self.mouse.clone(),
             keyboard: self.keyboard.clone(),
+            labs: self.labs.snapshot(),
             raw_packets: if include_raw_log {
                 self.raw_packets.to_vec()
             } else {
@@ -526,6 +608,7 @@ impl TelemetryStore {
         selected_device_id: Option<&str>,
         now_us: u64,
         include_raw_log: bool,
+        include_overview: bool,
     ) -> TelemetryFrame {
         self.frame_seq = self.frame_seq.saturating_add(1);
         self.dirty = false;
@@ -545,14 +628,28 @@ impl TelemetryStore {
             })
             .collect();
 
-        let selected_snapshot = selected_device_id
-            .and_then(|id| self.devices.get(id))
-            .map(|t| t.snapshot(now_us, include_raw_log));
+        let selected_snapshot = if include_overview {
+            None
+        } else {
+            selected_device_id
+                .and_then(|id| self.devices.get(id))
+                .map(|t| t.snapshot(now_us, include_raw_log))
+        };
+
+        let overview_cards = if include_overview {
+            ordered_device_ids
+                .iter()
+                .filter_map(|id| self.devices.get(id).map(|t| t.overview_card(now_us)))
+                .collect()
+        } else {
+            Vec::new()
+        };
 
         TelemetryFrame {
             frame_seq: self.frame_seq,
             activities,
             selected_snapshot,
+            overview_cards,
         }
     }
 }
@@ -593,7 +690,7 @@ mod tests {
         }
         store.mark_dirty();
 
-        let frame = store.build_frame(std::slice::from_ref(&dev_id), Some(&dev_id), t, false);
+        let frame = store.build_frame(std::slice::from_ref(&dev_id), Some(&dev_id), t, false, false);
         assert_eq!(frame.frame_seq, 1);
         let snap = frame.selected_snapshot.unwrap();
         assert_eq!(snap.polling.total_packets, 10_000);
@@ -601,6 +698,7 @@ mod tests {
         assert_eq!(snap.button_count, 128);
         assert!(snap.buttons_latched.contains(&128));
         assert!(snap.raw_packets.is_empty());
+        assert!(frame.overview_cards.is_empty());
         assert!(snap.polling.history.len() <= 180);
     }
 
@@ -619,10 +717,25 @@ mod tests {
                 true,
             );
         }
-        let frame = store.build_frame(std::slice::from_ref(&dev_id), Some(&dev_id), 400_000, true);
+        let frame = store.build_frame(std::slice::from_ref(&dev_id), Some(&dev_id), 400_000, true, false);
         let snap = frame.selected_snapshot.unwrap();
         assert_eq!(snap.raw_packets.len(), RAW_PACKET_RING_CAPACITY);
         assert_eq!(snap.raw_packets.last().unwrap().seq, 400);
+    }
+
+    #[test]
+    fn overview_cards_populated_only_in_overview_mode() {
+        let mut store = TelemetryStore::new();
+        let a = "dev-a".to_string();
+        let b = "dev-b".to_string();
+        store.ensure_device(&a).record_mouse_report(10_000, 3, -2, 0, 0, 0x0001, false);
+        store.ensure_device(&b).record_keyboard_report(10_000, 0x41, 0x1E, true, "A".into(), false);
+        let ids = vec![a.clone(), b];
+
+        let ov = store.build_frame(&ids, Some(&a), 12_000, false, true);
+        assert!(ov.selected_snapshot.is_none());
+        assert_eq!(ov.overview_cards.len(), 2);
+        assert_eq!(ov.overview_cards[1].active_keys, vec!["A".to_string()]);
     }
 
     #[test]

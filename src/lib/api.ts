@@ -2,6 +2,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import type {
   CaptureOptions,
+  ExportFormat,
+  ExportResult,
   LogicalDeviceInfo,
   ResetScope,
   TelemetryFrame,
@@ -32,15 +34,52 @@ export async function setDeviceAlias(
   });
 }
 
+export async function setDeviceHidden(
+  hardwareKey: string,
+  hidden: boolean,
+): Promise<LogicalDeviceInfo[]> {
+  if (!isTauriRuntime()) return [];
+  return invoke<LogicalDeviceInfo[]>("set_device_hidden", {
+    hardwareKey,
+    hidden,
+  });
+}
+
 export async function getCaptureOptions(): Promise<CaptureOptions> {
   if (!isTauriRuntime()) {
     return {
-      backgroundMouseKeyboard: false,
+      backgroundMouseKeyboard: true,
       rawLogEnabled: false,
       mockModeEnabled: false,
+      overviewMode: false,
     };
   }
   return invoke<CaptureOptions>("get_capture_options");
+}
+
+export async function setBounceThresholdMs(
+  deviceId: string,
+  thresholdMs: number,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_bounce_threshold_ms", { deviceId, thresholdMs });
+}
+
+export async function setXInputRumble(
+  deviceId: string,
+  leftPct: number,
+  rightPct: number,
+): Promise<void> {
+  if (!isTauriRuntime()) return;
+  await invoke("set_xinput_rumble", { deviceId, leftPct, rightPct });
+}
+
+export async function exportDiagnosticReport(
+  deviceId: string,
+  format: ExportFormat,
+): Promise<ExportResult | null> {
+  if (!isTauriRuntime()) return null;
+  return invoke<ExportResult>("export_diagnostic_report", { deviceId, format });
 }
 
 export async function setCaptureOptions(opts: CaptureOptions): Promise<void> {

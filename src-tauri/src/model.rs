@@ -72,6 +72,8 @@ pub struct LogicalDeviceInfo {
     pub location: Option<String>,
     pub disambiguator: Option<String>,
     pub is_input_device: bool,
+    pub is_hidden: bool,
+    pub has_xinput: bool,
     pub is_mock: bool,
     pub interfaces: Vec<HidInterfaceInfo>,
 }
@@ -181,6 +183,50 @@ pub struct RawPacketEntry {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BounceButtonStats {
+    pub button: u16,
+    pub press_count: u32,
+    pub double_click_faults: u32,
+    pub shortest_gap_us: Option<u32>,
+    pub shortest_hold_us: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BounceEvent {
+    pub button: u16,
+    pub gap_us: u32,
+    pub hold_us: u32,
+    pub is_fault: bool,
+    pub timestamp_us: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeadzoneAxisStats {
+    pub axis_id: u32,
+    pub name: String,
+    pub resting_center: f32,
+    pub noise_band_pct: f32,
+    pub return_error_max_pct: f32,
+    pub deflection_cycles: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceLabStats {
+    pub bounce_threshold_ms: u32,
+    pub bounce_buttons: Vec<BounceButtonStats>,
+    pub bounce_events: Vec<BounceEvent>,
+    pub deadzone_axes: Vec<DeadzoneAxisStats>,
+    pub key_shortest_hold_us: Option<u32>,
+    pub key_est_scan_hz: Option<f32>,
+    pub key_seen_vkeys: Vec<u16>,
+    pub key_total_strokes: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DeviceSnapshot {
     pub device_id: String,
     pub timestamp_us: u64,
@@ -194,7 +240,30 @@ pub struct DeviceSnapshot {
     pub circularity: Option<CircularityStats>,
     pub mouse: Option<MouseState>,
     pub keyboard: Option<KeyboardState>,
+    pub labs: DeviceLabStats,
     pub raw_packets: Vec<RawPacketEntry>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewAxisMini {
+    pub name: String,
+    pub normalized: f32,
+    pub bipolar: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverviewDeviceCard {
+    pub device_id: String,
+    pub active: bool,
+    pub polling_hz: f32,
+    pub axes: Vec<OverviewAxisMini>,
+    pub buttons_pressed: Vec<u16>,
+    pub hats: Vec<HatState>,
+    pub active_keys: Vec<String>,
+    pub mouse_velocity_px_s: Option<f32>,
+    pub total_packets: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -212,6 +281,7 @@ pub struct TelemetryFrame {
     pub frame_seq: u64,
     pub activities: Vec<DeviceActivitySummary>,
     pub selected_snapshot: Option<DeviceSnapshot>,
+    pub overview_cards: Vec<OverviewDeviceCard>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -220,6 +290,7 @@ pub struct CaptureOptions {
     pub background_mouse_keyboard: bool,
     pub raw_log_enabled: bool,
     pub mock_mode_enabled: bool,
+    pub overview_mode: bool,
 }
 
 impl Default for CaptureOptions {
@@ -228,6 +299,7 @@ impl Default for CaptureOptions {
             background_mouse_keyboard: true,
             raw_log_enabled: false,
             mock_mode_enabled: false,
+            overview_mode: false,
         }
     }
 }
@@ -240,6 +312,7 @@ pub enum ResetScope {
     Polling,
     LatchedButtons,
     ObservedAxes,
+    Labs,
     RawLog,
 }
 

@@ -3,9 +3,30 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use windows::Win32::UI::Input::XboxController::{XInputGetState, XINPUT_STATE};
+use windows::Win32::UI::Input::XboxController::{
+    XInputGetState, XInputSetState, XINPUT_STATE, XINPUT_VIBRATION,
+};
 
 use crate::backends::BackendEvent;
+
+/// Sets left (low-freq) and right (high-freq) rumble motor intensity in `0..=100`%.
+pub fn set_vibration(slot: u32, left_pct: u8, right_pct: u8) -> Result<(), String> {
+    if slot >= 4 {
+        return Err(format!("invalid XInput slot {slot}"));
+    }
+    let left_speed = ((left_pct.min(100) as u32) * 65535 / 100) as u16;
+    let right_speed = ((right_pct.min(100) as u32) * 65535 / 100) as u16;
+    let vib = XINPUT_VIBRATION {
+        wLeftMotorSpeed: left_speed,
+        wRightMotorSpeed: right_speed,
+    };
+    let res = unsafe { XInputSetState(slot, &vib) };
+    if res == 0 {
+        Ok(())
+    } else {
+        Err(format!("XInputSetState failed with code {res}"))
+    }
+}
 
 /// Lightweight XInput side-channel polling split L/R triggers only while active.
 pub struct XInputPoller {

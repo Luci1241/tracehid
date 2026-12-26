@@ -51,6 +51,8 @@ export interface LogicalDeviceInfo {
   location: string | null;
   disambiguator: string | null;
   isInputDevice: boolean;
+  isHidden: boolean;
+  hasXinput: boolean;
   isMock: boolean;
   interfaces: HidInterfaceInfo[];
 }
@@ -140,6 +142,42 @@ export interface RawPacketEntry {
   hex: string;
 }
 
+export interface BounceButtonStats {
+  button: number;
+  pressCount: number;
+  doubleClickFaults: number;
+  shortestGapUs: number | null;
+  shortestHoldUs: number | null;
+}
+
+export interface BounceEvent {
+  button: number;
+  gapUs: number;
+  holdUs: number;
+  isFault: boolean;
+  timestampUs: number;
+}
+
+export interface DeadzoneAxisStats {
+  axisId: number;
+  name: string;
+  restingCenter: number;
+  noiseBandPct: number;
+  returnErrorMaxPct: number;
+  deflectionCycles: number;
+}
+
+export interface DeviceLabStats {
+  bounceThresholdMs: number;
+  bounceButtons: BounceButtonStats[];
+  bounceEvents: BounceEvent[];
+  deadzoneAxes: DeadzoneAxisStats[];
+  keyShortestHoldUs: number | null;
+  keyEstScanHz: number | null;
+  keySeenVkeys: number[];
+  keyTotalStrokes: number;
+}
+
 export interface DeviceSnapshot {
   deviceId: string;
   timestampUs: number;
@@ -153,7 +191,26 @@ export interface DeviceSnapshot {
   circularity: CircularityStats | null;
   mouse: MouseState | null;
   keyboard: KeyboardState | null;
+  labs: DeviceLabStats;
   rawPackets: RawPacketEntry[];
+}
+
+export interface OverviewAxisMini {
+  name: string;
+  normalized: number;
+  bipolar: boolean;
+}
+
+export interface OverviewDeviceCard {
+  deviceId: string;
+  active: boolean;
+  pollingHz: number;
+  axes: OverviewAxisMini[];
+  buttonsPressed: number[];
+  hats: HatState[];
+  activeKeys: string[];
+  mouseVelocityPxS: number | null;
+  totalPackets: number;
 }
 
 export interface DeviceActivitySummary {
@@ -167,12 +224,14 @@ export interface TelemetryFrame {
   frameSeq: number;
   activities: DeviceActivitySummary[];
   selectedSnapshot: DeviceSnapshot | null;
+  overviewCards: OverviewDeviceCard[];
 }
 
 export interface CaptureOptions {
   backgroundMouseKeyboard: boolean;
   rawLogEnabled: boolean;
   mockModeEnabled: boolean;
+  overviewMode: boolean;
 }
 
 export type ResetScope =
@@ -181,4 +240,12 @@ export type ResetScope =
   | "polling"
   | "latchedButtons"
   | "observedAxes"
+  | "labs"
   | "rawLog";
+
+export type ExportFormat = "json" | "csv";
+
+export interface ExportResult {
+  path: string;
+  bytes: number;
+}

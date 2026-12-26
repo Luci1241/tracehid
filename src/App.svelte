@@ -5,16 +5,41 @@
   import CircularityCanvas from "./lib/components/CircularityCanvas.svelte";
   import DeviceHeader from "./lib/components/DeviceHeader.svelte";
   import DeviceSidebar from "./lib/components/DeviceSidebar.svelte";
+  import DiagnosticLabs from "./lib/components/DiagnosticLabs.svelte";
   import HatCompass from "./lib/components/HatCompass.svelte";
   import MouseKeyboardPanel from "./lib/components/MouseKeyboardPanel.svelte";
+  import OverviewGrid from "./lib/components/OverviewGrid.svelte";
   import PollingCanvas from "./lib/components/PollingCanvas.svelte";
   import RawPacketLog from "./lib/components/RawPacketLog.svelte";
   import { InputStore } from "./lib/stores/inputStore.svelte";
 
   const store = new InputStore();
   let renameTrigger = $state(0);
+  let activeTab = $state<"telemetry" | "labs">("telemetry");
+
   let dev = $derived(store.selectedDevice);
   let snap = $derived(store.snapshot);
+
+  // Only show Mouse Sensor Telemetry on composite keyboard/mouse receivers once mouse activity actually occurs
+  let hasMouseActivity = $derived(
+    snap?.mouse != null &&
+      (snap.mouse.totalDx !== 0 ||
+        snap.mouse.totalDy !== 0 ||
+        snap.mouse.wheelV !== 0 ||
+        snap.mouse.wheelH !== 0 ||
+        snap.mouse.buttonsMask !== 0),
+  );
+  let showMousePanel = $derived(
+    snap?.mouse != null && (hasMouseActivity || snap.keyboard === null),
+  );
+  let showButtonsPanel = $derived(
+    snap != null &&
+      (snap.buttonsPressed.length > 0 ||
+        snap.buttonsLatched.length > 0 ||
+        (snap.keyboard === null &&
+          dev?.category !== "keyboard" &&
+          (snap.buttonCount > 0 || snap.mouse !== null))),
+  );
 
   onMount(() => {
     void store.init();
@@ -25,10 +50,18 @@
   });
 
   async function handleContextRename(deviceId: string) {
+    if (store.options.overviewMode) {
+      await store.updateOptions({ overviewMode: false });
+    }
     if (store.selectedDeviceId !== deviceId) {
       await store.selectDevice(deviceId);
     }
     renameTrigger += 1;
+  }
+
+  async function openFromOverview(deviceId: string) {
+    await store.selectDevice(deviceId);
+    await store.updateOptions({ overviewMode: false });
   }
 </script>
 
@@ -38,9 +71,17 @@
     selectedDeviceId={store.selectedDeviceId}
     activities={store.activities}
     mockModeEnabled={store.options.mockModeEnabled}
-    onSelect={(id) => void store.selectDevice(id)}
+    overviewMode={store.options.overviewMode}
+    onSelect={(id) => {
+      void store.selectDevice(id);
+      if (store.options.overviewMode) {
+        void store.updateOptions({ overviewMode: false });
+      }
+    }}
+    onToggleOverview={(enabled) => void store.updateOptions({ overviewMode: enabled })}
     onToggleMock={(enabled) => void store.updateOptions({ mockModeEnabled: enabled })}
     onContextRename={(id) => void handleContextRename(id)}
+    onContextToggleHidden={(key, hidden) => void store.setHidden(key, hidden)}
     onContextClearAlias={(key) => void store.updateAlias(key, null)}
     onContextReset={async (id) => {
       await store.selectDevice(id);
@@ -49,65 +90,103 @@
   />
 
   <main class="workspace">
-    {#if dev}
+    {#if store.options.overviewMode}
+      <OverviewGrid
+        devices={store.devices}
+        cards={store.overviewCards}
+        onOpenInspector={(id) => void openFromOverview(id)}
+      />
+    {:else if dev}
       <div class="inspector-scroll">
         <DeviceHeader
           device={dev}
           options={store.options}
           {renameTrigger}
           onSaveAlias={(key, alias) => void store.updateAlias(key, alias)}
+          onToggleHidden={(key, hidden) => void store.setHidden(key, hidden)}
+          onExport={(fmt) => void store.exportReport(fmt)}
           onUpdateOptions={(patch) => void store.updateOptions(patch)}
           onReset={(scope) => void store.reset(scope)}
         />
 
         {#if snap}
-          <div class="top-grid">
-            {#if snap.circularity}
-              <CircularityCanvas
-                circularity={snap.circularity}
+          <div class="sub-tabs">
+            <button
+              type="button"
+              class={activeTab === "telemetry" ? "sub-tab active" : "sub-tab"}
+              onclick={() => (activeTab = "telemetry")}
+            >
+              Live Telemetry
+            </button>
+            <button
+              type="button"
+              class={activeTab === "labs" ? "sub-tab active" : "sub-tab"}
+              onclick={() => (activeTab = "labs")}
+            >
+              Diagnostic Labs
+            </button>
+          </div>
+
+          {#if activeTab === "telemetry"}
+            <div class="top-grid">
+              {#if snap.circularity}
+                <CircularityCanvas
+                  circularity={snap.circularity}
+                  axes={snap.axes}
+                  onSelectAxes={(x, y) => void store.setCircularityAxes(x, y)}
+                  onReset={(scope) => void store.reset(scope)}
+                />
+              {/if}
+              <PollingCanvas
+                polling={snap.polling}
+                onReset={(scope) => void store.reset(scope)}
+              />
+            </div>
+
+            {#if showMousePanel || snap.keyboard}
+              <MouseKeyboardPanel
+                mouse={showMousePanel ? snap.mouse : null}
+                keyboard={snap.keyboard}
+              />
+            {/if}
+
+            {#if snap.axes.length > 0}
+              <AxesPanel
                 axes={snap.axes}
-                onSelectAxes={(x, y) => void store.setCircularityAxes(x, y)}
                 onReset={(scope) => void store.reset(scope)}
               />
             {/if}
-            <PollingCanvas
-              polling={snap.polling}
+
+            {#if snap.hats.length > 0}
+              <HatCompass hats={snap.hats} />
+            {/if}
+
+            {#if showButtonsPanel}
+              <ButtonMatrix
+                deviceCategory={dev.category}
+                pressed={snap.buttonsPressed}
+                latched={snap.buttonsLatched}
+                pressCounts={snap.buttonPressCounts}
+                onReset={(scope) => void store.reset(scope)}
+              />
+            {/if}
+
+            <RawPacketLog
+              packets={snap.rawPackets}
+              enabled={store.options.rawLogEnabled}
+              onToggleEnabled={(enabled) =>
+                void store.updateOptions({ rawLogEnabled: enabled })}
               onReset={(scope) => void store.reset(scope)}
             />
-          </div>
-
-          {#if snap.mouse || snap.keyboard}
-            <MouseKeyboardPanel mouse={snap.mouse} keyboard={snap.keyboard} />
-          {/if}
-
-          {#if snap.axes.length > 0}
-            <AxesPanel
-              axes={snap.axes}
+          {:else}
+            <DiagnosticLabs
+              device={dev}
+              snapshot={snap}
+              onSetBounceThreshold={(ms) => void store.setBounceThreshold(ms)}
+              onSetRumble={(id, l, r) => void store.setRumble(id, l, r)}
               onReset={(scope) => void store.reset(scope)}
             />
           {/if}
-
-          {#if snap.hats.length > 0}
-            <HatCompass hats={snap.hats} />
-          {/if}
-
-          {#if dev.category !== "keyboard" && (snap.buttonCount > 0 || snap.mouse !== null || snap.buttonsPressed.length > 0 || snap.buttonsLatched.length > 0)}
-            <ButtonMatrix
-              deviceCategory={dev.category}
-              pressed={snap.buttonsPressed}
-              latched={snap.buttonsLatched}
-              pressCounts={snap.buttonPressCounts}
-              onReset={(scope) => void store.reset(scope)}
-            />
-          {/if}
-
-          <RawPacketLog
-            packets={snap.rawPackets}
-            enabled={store.options.rawLogEnabled}
-            onToggleEnabled={(enabled) =>
-              void store.updateOptions({ rawLogEnabled: enabled })}
-            onReset={(scope) => void store.reset(scope)}
-          />
         {:else}
           <section class="panel waiting">
             <h2>Waiting for input from {dev.displayName}…</h2>
@@ -165,6 +244,35 @@
     display: flex;
     flex-direction: column;
     gap: 12px;
+  }
+
+  .sub-tabs {
+    display: flex;
+    gap: 6px;
+    border-bottom: 1px solid var(--border-subtle);
+    padding-bottom: 6px;
+  }
+
+  .sub-tab {
+    padding: 5px 12px;
+    border-radius: var(--radius-sm);
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .sub-tab:hover {
+    background: var(--bg-panel);
+    color: var(--text-primary);
+  }
+
+  .sub-tab.active {
+    background: var(--accent-cyan-dim);
+    border-color: rgba(34, 211, 238, 0.45);
+    color: var(--accent-cyan);
   }
 
   .top-grid {

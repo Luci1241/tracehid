@@ -32,10 +32,14 @@ Resolution order (recorded in `name_source` provenance):
 - `get_device_inventory() -> Vec<LogicalDeviceInfo>`
 - `select_device(device_id: Option<String>)`
 - `set_device_alias(hardware_key: String, alias: Option<String>) -> Vec<LogicalDeviceInfo>`
+- `set_device_hidden(hardware_key: String, hidden: bool) -> Vec<LogicalDeviceInfo>`
 - `get_capture_options() -> CaptureOptions`
 - `set_capture_options(opts: CaptureOptions)`
 - `reset_device_diagnostics(device_id: String, scope: ResetScope)`
 - `set_circularity_axes(device_id: String, x_axis_id: u32, y_axis_id: u32)`
+- `set_bounce_threshold_ms(device_id: String, threshold_ms: u32)`
+- `set_xinput_rumble(device_id: String, left_pct: u8, right_pct: u8) -> Result<(), String>`
+- `export_diagnostic_report(device_id: String, format: ExportFormat) -> Result<ExportResult, String>`
 
 ### Events (`listen`)
 - `device-inventory-changed` (`Vec<LogicalDeviceInfo>`): emitted on hot-plug, alias change, or mock toggle.

@@ -421,6 +421,10 @@ pub fn group_composite_interfaces(
             }
         };
 
+        let has_xinput = group
+            .iter()
+            .any(|i| i.device_path.to_ascii_uppercase().contains("IG_"));
+
         devices.push(LogicalDeviceInfo {
             id: format!("dev-{}", short_hash(&gkey)),
             hardware_key,
@@ -439,6 +443,8 @@ pub fn group_composite_interfaces(
             location,
             disambiguator: None,
             is_input_device,
+            is_hidden: false,
+            has_xinput,
             is_mock: primary.is_mock,
             interfaces: iface_infos,
         });

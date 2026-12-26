@@ -9,13 +9,15 @@ use tauri::{AppHandle, Emitter};
 
 use crate::backends::mock::{mock_interfaces, MockGenerator};
 use crate::backends::{BackendEvent, InputBackend};
+use crate::export::{default_export_dir, write_export_file, ExportFormat, ExportResult};
 use crate::model::{CaptureOptions, LogicalDeviceInfo, ResetScope, TelemetryFrame};
-use crate::naming::aliases::AliasStore;
+use crate::naming::aliases::{AliasStore, HiddenStore};
 use crate::naming::{group_composite_interfaces, DiscoveredInterface};
 use crate::telemetry::TelemetryStore;
 
 pub struct EngineState {
     aliases: AliasStore,
+    hidden: HiddenStore,
     real_interfaces: Vec<DiscoveredInterface>,
     inventory: Vec<LogicalDeviceInfo>,
     interface_to_device: HashMap<String, String>,
@@ -31,6 +33,7 @@ impl EngineState {
     pub fn new(event_tx: Sender<BackendEvent>) -> Self {
         Self {
             aliases: AliasStore::load_default(),
+            hidden: HiddenStore::load_default(),
             real_interfaces: Vec::new(),
             inventory: Vec::new(),
             interface_to_device: HashMap::new(),
@@ -64,6 +67,46 @@ impl EngineState {
         let _ = self.aliases.set(hardware_key, alias);
         self.rebuild_inventory();
         self.inventory.clone()
+    }
+
+    pub fn set_hidden(&mut self, hardware_key: &str, hidden: bool) -> Vec<LogicalDeviceInfo> {
+        let _ = self.hidden.set_hidden(hardware_key, hidden);
+        self.rebuild_inventory();
+        self.inventory.clone()
+    }
+
+    pub fn set_bounce_threshold_ms(&mut self, device_id: &str, threshold_ms: u32) {
+        if let Some(t) = self.telemetry.get_mut(device_id) {
+            t.set_bounce_threshold_ms(threshold_ms);
+            self.telemetry.mark_dirty();
+        }
+    }
+
+    pub fn xinput_slot_for_device(&self, device_id: &str) -> Option<u32> {
+        self.xinput_slot_to_device
+            .iter()
+            .find_map(|(&slot, id)| (id == device_id).then_some(slot))
+    }
+
+    pub fn export_report(
+        &mut self,
+        device_id: &str,
+        format: ExportFormat,
+        now_us: u64,
+    ) -> Result<ExportResult, String> {
+        let device = self
+            .inventory
+            .iter()
+            .find(|d| d.id == device_id)
+            .cloned()
+            .ok_or_else(|| "Device not found".to_string())?;
+        let snapshot = self
+            .telemetry
+            .get_mut(device_id)
+            .map(|t| t.snapshot(now_us, true))
+            .ok_or_else(|| "No telemetry recorded for this device yet".to_string())?;
+        write_export_file(&default_export_dir(), &device, &snapshot, format)
+            .map_err(|e| format!("Failed to write export: {e}"))
     }
 
     pub fn set_options(&mut self, opts: CaptureOptions) -> bool {
@@ -101,6 +144,9 @@ impl EngineState {
             combined.extend(mock_interfaces());
         }
         self.inventory = group_composite_interfaces(combined, &self.aliases);
+        for dev in &mut self.inventory {
+            dev.is_hidden = self.hidden.is_hidden(&dev.hardware_key);
+        }
 
         self.interface_to_device.clear();
         self.xinput_slot_to_device.clear();
@@ -138,12 +184,19 @@ impl EngineState {
         let first_input_id = self
             .inventory
             .iter()
-            .find(|d| d.is_input_device)
+            .find(|d| d.is_input_device && !d.is_hidden)
+            .or_else(|| self.inventory.iter().find(|d| !d.is_hidden))
             .or_else(|| self.inventory.first())
             .map(|d| d.id.clone());
 
         if let Some(ref sel) = self.selected_device_id {
-            if !valid_ids.contains(sel) {
+            let sel_hidden = self
+                .inventory
+                .iter()
+                .find(|d| &d.id == sel)
+                .map(|d| d.is_hidden)
+                .unwrap_or(true);
+            if !valid_ids.contains(sel) || sel_hidden {
                 self.selected_device_id = first_input_id;
             }
         } else {
@@ -254,10 +307,14 @@ impl EngineState {
         let ordered_ids: Vec<String> = self.inventory.iter().map(|d| d.id.clone()).collect();
         let selected = self.selected_device_id.clone();
         let include_raw = self.options.raw_log_enabled;
-        Some(
-            self.telemetry
-                .build_frame(&ordered_ids, selected.as_deref(), now_us, include_raw),
-        )
+        let include_overview = self.options.overview_mode;
+        Some(self.telemetry.build_frame(
+            &ordered_ids,
+            selected.as_deref(),
+            now_us,
+            include_raw,
+            include_overview,
+        ))
     }
 }
 

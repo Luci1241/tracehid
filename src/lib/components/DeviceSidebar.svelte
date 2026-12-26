@@ -7,9 +7,12 @@
     selectedDeviceId,
     activities,
     mockModeEnabled,
+    overviewMode,
     onSelect,
+    onToggleOverview,
     onToggleMock,
     onContextRename,
+    onContextToggleHidden,
     onContextClearAlias,
     onContextReset,
   }: {
@@ -17,15 +20,19 @@
     selectedDeviceId: string | null;
     activities: Map<string, DeviceActivitySummary>;
     mockModeEnabled: boolean;
+    overviewMode: boolean;
     onSelect: (id: string) => void;
+    onToggleOverview: (enabled: boolean) => void;
     onToggleMock: (enabled: boolean) => void;
     onContextRename: (deviceId: string) => void;
+    onContextToggleHidden: (hardwareKey: string, hidden: boolean) => void;
     onContextClearAlias: (hardwareKey: string) => void;
     onContextReset: (deviceId: string) => void;
   } = $props();
 
   let search = $state("");
   let showSystemHid = $state(false);
+  let showHiddenDevices = $state(false);
   let contextMenu = $state<{
     x: number;
     y: number;
@@ -33,17 +40,17 @@
   } | null>(null);
 
   let hiddenSystemCount = $derived(
-    devices.filter((d) => !d.isInputDevice).length,
+    devices.filter((d) => !d.isInputDevice && !d.isHidden).length,
   );
 
-  let visibleCount = $derived(
-    showSystemHid ? devices.length : devices.length - hiddenSystemCount,
-  );
+  let hiddenUserCount = $derived(devices.filter((d) => d.isHidden).length);
 
   let filtered = $derived.by(() => {
-    const base = showSystemHid
-      ? devices
-      : devices.filter((d) => d.isInputDevice || d.id === selectedDeviceId);
+    const base = devices.filter((d) => {
+      if (d.isHidden && !showHiddenDevices) return false;
+      if (!d.isInputDevice && !showSystemHid && d.id !== selectedDeviceId) return false;
+      return true;
+    });
     const q = search.trim().toLowerCase();
     const list = !q
       ? base
@@ -57,14 +64,16 @@
     return list.map((dev) => ({
       dev,
       act: activities.get(dev.id),
-      isSelected: dev.id === selectedDeviceId,
+      isSelected: dev.id === selectedDeviceId && !overviewMode,
     }));
   });
 
+  let visibleCount = $derived(filtered.length);
+
   function openContextMenu(e: MouseEvent, dev: LogicalDeviceInfo) {
     e.preventDefault();
-    const menuW = 196;
-    const menuH = 128;
+    const menuW = 200;
+    const menuH = 165;
     const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
     const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
     contextMenu = { x: Math.max(8, x), y: Math.max(8, y), device: dev };
@@ -100,6 +109,23 @@
       <div class="brand-sub">Input Diagnostics</div>
     </div>
     <span class="badge mono count">{visibleCount}</span>
+  </div>
+
+  <div class="mode-switch">
+    <button
+      type="button"
+      class={!overviewMode ? "mode-btn active" : "mode-btn"}
+      onclick={() => onToggleOverview(false)}
+    >
+      Inspector
+    </button>
+    <button
+      type="button"
+      class={overviewMode ? "mode-btn active" : "mode-btn"}
+      onclick={() => onToggleOverview(true)}
+    >
+      Overview Grid
+    </button>
   </div>
 
   <div class="search-wrap">
@@ -155,6 +181,9 @@
             {#if row.dev.interfaces.length > 1}
               <span class="tag">{row.dev.interfaces.length} ifaces</span>
             {/if}
+            {#if row.dev.isHidden}
+              <span class="tag muted">HIDDEN</span>
+            {/if}
             {#if !row.dev.isInputDevice}
               <span class="tag muted">SYSTEM</span>
             {/if}
@@ -168,6 +197,17 @@
   </div>
 
   <div class="sidebar-footer">
+    {#if hiddenUserCount > 0}
+      <button
+        type="button"
+        class={showHiddenDevices ? "btn footer-btn active" : "btn footer-btn"}
+        onclick={() => (showHiddenDevices = !showHiddenDevices)}
+        title="Show devices you manually hid"
+      >
+        <span>Hidden Devices (+{hiddenUserCount}): {showHiddenDevices ? "ON" : "OFF"}</span>
+      </button>
+    {/if}
+
     {#if hiddenSystemCount > 0}
       <button
         type="button"
@@ -210,6 +250,18 @@
       }}
     >
       Rename / Set Alias…
+    </button>
+    <button
+      type="button"
+      class="ctx-item"
+      onclick={() => {
+        const key = contextMenu?.device.hardwareKey;
+        const nextHidden = !contextMenu?.device.isHidden;
+        closeContextMenu();
+        if (key) onContextToggleHidden(key, nextHidden);
+      }}
+    >
+      {contextMenu.device.isHidden ? "Unhide Device" : "Hide Device"}
     </button>
     {#if contextMenu.device.customAlias}
       <button
@@ -289,8 +341,32 @@
   }
 
   .search-wrap {
-    padding: 10px 12px;
+    padding: 8px 12px 10px;
     border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .mode-switch {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 5px;
+    padding: 8px 12px 0;
+  }
+
+  .mode-btn {
+    padding: 5px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-canvas);
+    color: var(--text-secondary);
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+
+  .mode-btn.active {
+    background: var(--accent-cyan-dim);
+    border-color: var(--accent-cyan);
+    color: var(--accent-cyan);
   }
 
   .search-input {
