@@ -80,17 +80,55 @@ fn to_wide_null(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
+/// Disambiguates Left/Right Shift, Ctrl, Alt, and Numpad Enter from Win32 Raw Input.
+pub fn normalize_raw_vkey(vkey: u16, scancode: u16, flags: u16) -> u16 {
+    let is_e0 = (flags & 0x02) != 0; // RI_KEY_E0
+    match vkey {
+        0x10 => {
+            if scancode == 0x36 {
+                0xA1 // VK_RSHIFT
+            } else {
+                0xA0 // VK_LSHIFT
+            }
+        }
+        0x11 => {
+            if is_e0 {
+                0xA3 // VK_RCONTROL
+            } else {
+                0xA2 // VK_LCONTROL
+            }
+        }
+        0x12 => {
+            if is_e0 {
+                0xA5 // VK_RMENU (RAlt)
+            } else {
+                0xA4 // VK_LMENU (LAlt)
+            }
+        }
+        0x0D => {
+            if is_e0 {
+                0xE00D // Synthetic code for Numpad Enter
+            } else {
+                0x0D
+            }
+        }
+        _ => vkey,
+    }
+}
+
 fn format_vkey_label(vkey: u16, scancode: u16) -> String {
     match vkey {
         0x08 => "Backspace".into(),
         0x09 => "Tab".into(),
         0x0D => "Enter".into(),
+        0xE00D => "Num Enter".into(),
         0x10 | 0xA0 => "LShift".into(),
         0xA1 => "RShift".into(),
         0x11 | 0xA2 => "LCtrl".into(),
         0xA3 => "RCtrl".into(),
         0x12 | 0xA4 => "LAlt".into(),
         0xA5 => "RAlt".into(),
+        0x13 => "Pause".into(),
         0x14 => "CapsLock".into(),
         0x1B => "Esc".into(),
         0x20 => "Space".into(),
@@ -102,10 +140,31 @@ fn format_vkey_label(vkey: u16, scancode: u16) -> String {
         0x26 => "Up".into(),
         0x27 => "Right".into(),
         0x28 => "Down".into(),
+        0x2C => "PrtSc".into(),
         0x2D => "Insert".into(),
         0x2E => "Delete".into(),
         0x5B => "LWin".into(),
         0x5C => "RWin".into(),
+        0x5D => "Menu".into(),
+        0x60..=0x69 => format!("Num {}", vkey - 0x60),
+        0x6A => "Num *".into(),
+        0x6B => "Num +".into(),
+        0x6D => "Num -".into(),
+        0x6E => "Num .".into(),
+        0x6F => "Num /".into(),
+        0x90 => "NumLock".into(),
+        0x91 => "ScrLk".into(),
+        0xBA => ";".into(),
+        0xBB => "=".into(),
+        0xBC => ",".into(),
+        0xBD => "-".into(),
+        0xBE => ".".into(),
+        0xBF => "/".into(),
+        0xC0 => "`".into(),
+        0xDB => "[".into(),
+        0xDC => "\\".into(),
+        0xDD => "]".into(),
+        0xDE => "'".into(),
         0x30..=0x39 | 0x41..=0x5A => char::from_u32(vkey as u32)
             .map(|c| c.to_string())
             .unwrap_or_else(|| format!("VK:{vkey:02X}")),
@@ -354,13 +413,14 @@ unsafe fn handle_wm_input(state: &mut WindowState, lparam: LPARAM) {
             }
             let kb = raw.data.keyboard;
             let is_down = (kb.Flags & 0x01) == 0; // RI_KEY_BREAK == 0x01
+            let norm_vkey = normalize_raw_vkey(kb.VKey, kb.MakeCode, kb.Flags);
             let _ = state.sender.send(BackendEvent::KeyboardReport {
                 interface_id: cached.interface_id.clone(),
                 timestamp_us: ts_us,
-                vkey: kb.VKey,
+                vkey: norm_vkey,
                 scancode: kb.MakeCode,
                 is_down,
-                label: format_vkey_label(kb.VKey, kb.MakeCode),
+                label: format_vkey_label(norm_vkey, kb.MakeCode),
             });
         }
         RIM_TYPEHID => {
@@ -591,5 +651,25 @@ impl InputBackend for WindowsRawInputBackend {
 impl Drop for WindowsRawInputBackend {
     fn drop(&mut self) {
         self.shutdown();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn normalizes_left_right_modifiers_and_numpad_enter() {
+        assert_eq!(normalize_raw_vkey(0x10, 0x2A, 0), 0xA0); // LShift
+        assert_eq!(normalize_raw_vkey(0x10, 0x36, 0), 0xA1); // RShift
+        assert_eq!(normalize_raw_vkey(0x11, 0x1D, 0), 0xA2); // LCtrl
+        assert_eq!(normalize_raw_vkey(0x11, 0x1D, 0x02), 0xA3); // RCtrl (E0)
+        assert_eq!(normalize_raw_vkey(0x12, 0x38, 0), 0xA4); // LAlt
+        assert_eq!(normalize_raw_vkey(0x12, 0x38, 0x02), 0xA5); // RAlt (E0)
+        assert_eq!(normalize_raw_vkey(0x0D, 0x1C, 0), 0x0D); // Enter
+        assert_eq!(normalize_raw_vkey(0x0D, 0x1C, 0x02), 0xE00D); // Num Enter (E0)
+        assert_eq!(format_vkey_label(0xE00D, 0x1C), "Num Enter");
+        assert_eq!(format_vkey_label(0x74, 0x3F), "F5");
+        assert_eq!(format_vkey_label(0x6B, 0x4E), "Num +");
     }
 }

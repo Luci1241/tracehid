@@ -41,11 +41,70 @@
           (snap.buttonCount > 0 || snap.mouse !== null))),
   );
 
+  function handleGlobalKeydown(e: KeyboardEvent) {
+    const target = e.target as HTMLElement | null;
+    const isEditable =
+      target !== null &&
+      (target.tagName === "INPUT" ||
+        target.tagName === "TEXTAREA" ||
+        target.tagName === "SELECT" ||
+        target.isContentEditable);
+
+    // Always block browser refresh / find / print / devtools-style shortcuts inside the tester
+    const blockedAlways =
+      e.key === "F1" ||
+      e.key === "F3" ||
+      e.key === "F5" ||
+      e.key === "F6" ||
+      e.key === "F7" ||
+      e.key === "F11" ||
+      e.key === "F12" ||
+      e.key === "ContextMenu" ||
+      ((e.ctrlKey || e.metaKey) &&
+        ["r", "R", "f", "F", "p", "P", "s", "S", "u", "U", "g", "G", "h", "H", "j", "J"].includes(
+          e.key,
+        )) ||
+      (e.altKey && (e.key === "ArrowLeft" || e.key === "ArrowRight"));
+
+    if (blockedAlways) {
+      e.preventDefault();
+      e.stopPropagation();
+      return;
+    }
+
+    // When not typing in Rename/Filter inputs, block navigation keys so testing any key is disruption-free
+    if (!isEditable) {
+      const isFunctionKey = /^F([1-9]|1[0-2])$/.test(e.key);
+      const isNavKey = [
+        "Tab",
+        " ",
+        "Backspace",
+        "Alt",
+        "Meta",
+        "ArrowUp",
+        "ArrowDown",
+        "ArrowLeft",
+        "ArrowRight",
+        "Home",
+        "End",
+        "PageUp",
+        "PageDown",
+        "/",
+        "'",
+      ].includes(e.key);
+      if (isFunctionKey || isNavKey) {
+        e.preventDefault();
+      }
+    }
+  }
+
   onMount(() => {
+    window.addEventListener("keydown", handleGlobalKeydown, { capture: true });
     void store.init();
   });
 
   onDestroy(() => {
+    window.removeEventListener("keydown", handleGlobalKeydown, { capture: true });
     store.destroy();
   });
 

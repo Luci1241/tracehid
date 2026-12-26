@@ -52,7 +52,7 @@
 
 <div class="labs-stack">
   {#if snapshot.keyboard}
-    <KeyboardMapLab keyboard={snapshot.keyboard} labs={snapshot.labs} />
+    <KeyboardMapLab keyboard={snapshot.keyboard} labs={snapshot.labs} {onReset} />
   {/if}
 
   {#if device.hasXinput}
