@@ -24,9 +24,10 @@ use windows::Win32::UI::Input::{
     RID_INPUT, RIM_TYPEHID, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetForegroundWindow,
-    GetMessageW, PostMessageW, PostQuitMessage, RegisterClassW, TranslateMessage, HWND_MESSAGE,
-    MSG, WM_CLOSE, WM_DESTROY, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_USER, WNDCLASSW,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetAncestor,
+    GetForegroundWindow, GetMessageW, PostMessageW, PostQuitMessage, RegisterClassW,
+    TranslateMessage, GA_ROOT, HWND_MESSAGE, MSG, WM_CLOSE, WM_DESTROY, WM_INPUT,
+    WM_INPUT_DEVICE_CHANGE, WM_USER, WNDCLASSW,
 };
 
 use crate::backends::windows::descriptors::query_hardware_descriptors;
@@ -312,11 +313,12 @@ unsafe fn handle_wm_input(state: &mut WindowState, lparam: LPARAM) {
 
     match rim_type {
         RIM_TYPEMOUSE => {
-            // Focus gating for Mouse privacy (default: focused-only)
+            // Focus gating for Mouse privacy (only active if user enables Focused Only)
             if !state.bg_mouse_kbd.load(Ordering::Relaxed) {
                 let target = state.main_hwnd.load(Ordering::Relaxed);
-                let fg = GetForegroundWindow().0 as isize;
-                if target != 0 && fg != target {
+                let fg_raw = GetForegroundWindow();
+                let fg_root = GetAncestor(fg_raw, GA_ROOT).0 as isize;
+                if target != 0 && fg_raw.0 as isize != target && fg_root != target {
                     return;
                 }
             }
@@ -341,11 +343,12 @@ unsafe fn handle_wm_input(state: &mut WindowState, lparam: LPARAM) {
             });
         }
         RIM_TYPEKEYBOARD => {
-            // Focus gating for Keyboard privacy (default: focused-only)
+            // Focus gating for Keyboard privacy (only active if user enables Focused Only)
             if !state.bg_mouse_kbd.load(Ordering::Relaxed) {
                 let target = state.main_hwnd.load(Ordering::Relaxed);
-                let fg = GetForegroundWindow().0 as isize;
-                if target != 0 && fg != target {
+                let fg_raw = GetForegroundWindow();
+                let fg_root = GetAncestor(fg_raw, GA_ROOT).0 as isize;
+                if target != 0 && fg_raw.0 as isize != target && fg_root != target {
                     return;
                 }
             }
@@ -452,7 +455,7 @@ impl WindowsRawInputBackend {
     pub fn start(sender: Sender<BackendEvent>) -> Self {
         let hwnd_shared = Arc::new(AtomicIsize::new(0));
         let main_hwnd = Arc::new(AtomicIsize::new(0));
-        let bg_mouse_kbd = Arc::new(AtomicBool::new(false));
+        let bg_mouse_kbd = Arc::new(AtomicBool::new(true));
         let xinput = Some(XInputPoller::start(sender.clone()));
 
         let hwnd_clone = Arc::clone(&hwnd_shared);

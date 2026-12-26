@@ -1,16 +1,19 @@
 <script lang="ts">
+  import { tick } from "svelte";
   import { categoryLabel, nameSourceLabel } from "../format";
   import type { CaptureOptions, LogicalDeviceInfo, ResetScope } from "../types";
 
   let {
     device,
     options,
+    renameTrigger = 0,
     onSaveAlias,
     onUpdateOptions,
     onReset,
   }: {
     device: LogicalDeviceInfo;
     options: CaptureOptions;
+    renameTrigger?: number;
     onSaveAlias: (hardwareKey: string, alias: string | null) => void;
     onUpdateOptions: (patch: Partial<CaptureOptions>) => void;
     onReset: (scope: ResetScope) => void;
@@ -18,7 +21,9 @@
 
   let editingAlias = $state(false);
   let aliasDraft = $state("");
+  let aliasInputEl: HTMLInputElement | undefined = $state();
   let showInterfaces = $state(false);
+  let lastTrigger = 0;
 
   $effect(() => {
     device.id;
@@ -26,9 +31,19 @@
     aliasDraft = device.customAlias ?? "";
   });
 
-  function startEdit() {
+  $effect(() => {
+    if (renameTrigger > 0 && renameTrigger !== lastTrigger) {
+      lastTrigger = renameTrigger;
+      void startEdit();
+    }
+  });
+
+  async function startEdit() {
     aliasDraft = device.customAlias ?? "";
     editingAlias = true;
+    await tick();
+    aliasInputEl?.focus();
+    aliasInputEl?.select();
   }
 
   function submitAlias() {
@@ -54,6 +69,7 @@
           }}
         >
           <input
+            bind:this={aliasInputEl}
             type="text"
             class="alias-input"
             placeholder="Custom alias (leave blank to reset)"
@@ -77,14 +93,6 @@
           {#if device.disambiguator}
             <span class="badge cyan mono">{device.disambiguator}</span>
           {/if}
-          <button
-            type="button"
-            class="btn btn-ghost edit-btn"
-            onclick={startEdit}
-            title="Set persistent custom alias for this hardware"
-          >
-            Rename
-          </button>
         </div>
         {#if device.customAlias}
           <div class="resolved-sub">Hardware: {device.resolvedName}</div>
@@ -106,33 +114,51 @@
     </div>
 
     <div class="actions">
+      <button
+        type="button"
+        class="btn rename-btn"
+        onclick={() => void startEdit()}
+        title="Set a persistent custom label/alias for this hardware"
+      >
+        <svg viewBox="0 0 24 24" width="13" height="13" fill="none" aria-hidden="true">
+          <path
+            d="M12 20h9M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+        <span>Rename</span>
+      </button>
+
       {#if isMouseOrKbd}
         <button
           type="button"
-          class="btn"
-          class:active={options.backgroundMouseKeyboard}
+          class={options.backgroundMouseKeyboard ? "btn active" : "btn"}
           onclick={() =>
             onUpdateOptions({
               backgroundMouseKeyboard: !options.backgroundMouseKeyboard,
             })}
-          title="Keyboard & Mouse default to focused-only for privacy. Toggle to capture globally."
+          title="Capture Mouse & Keyboard even when TraceHID is not focused"
         >
           {options.backgroundMouseKeyboard ? "Global Capture: ON" : "Focused Only"}
         </button>
       {/if}
+
       <button
         type="button"
-        class="btn"
-        class:active={showInterfaces}
+        class={showInterfaces ? "btn active" : "btn"}
         onclick={() => (showInterfaces = !showInterfaces)}
       >
         Interfaces ({device.interfaces.length})
       </button>
+
       <button
         type="button"
         class="btn"
         onclick={() => onReset("all")}
-        title="Reset polling, circularity, latched buttons, and observed axis min/max"
+        title="Reset polling, circularity, seen buttons, and observed axis min/max"
       >
         Reset All
       </button>
@@ -227,9 +253,15 @@
     color: var(--text-primary);
   }
 
-  .edit-btn {
-    font-size: 11px;
-    padding: 2px 7px;
+  .rename-btn {
+    border-color: rgba(34, 211, 238, 0.45);
+    color: var(--accent-cyan);
+    background: var(--accent-cyan-dim);
+  }
+
+  .rename-btn:hover {
+    background: rgba(34, 211, 238, 0.24);
+    border-color: var(--accent-cyan);
   }
 
   .resolved-sub {

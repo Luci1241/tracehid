@@ -12,6 +12,9 @@
   import { InputStore } from "./lib/stores/inputStore.svelte";
 
   const store = new InputStore();
+  let renameTrigger = $state(0);
+  let dev = $derived(store.selectedDevice);
+  let snap = $derived(store.snapshot);
 
   onMount(() => {
     void store.init();
@@ -20,6 +23,13 @@
   onDestroy(() => {
     store.destroy();
   });
+
+  async function handleContextRename(deviceId: string) {
+    if (store.selectedDeviceId !== deviceId) {
+      await store.selectDevice(deviceId);
+    }
+    renameTrigger += 1;
+  }
 </script>
 
 <div class="app-shell">
@@ -30,17 +40,21 @@
     mockModeEnabled={store.options.mockModeEnabled}
     onSelect={(id) => void store.selectDevice(id)}
     onToggleMock={(enabled) => void store.updateOptions({ mockModeEnabled: enabled })}
+    onContextRename={(id) => void handleContextRename(id)}
+    onContextClearAlias={(key) => void store.updateAlias(key, null)}
+    onContextReset={async (id) => {
+      await store.selectDevice(id);
+      await store.reset("all");
+    }}
   />
 
   <main class="workspace">
-    {#if store.selectedDevice}
-      {@const dev = store.selectedDevice}
-      {@const snap = store.snapshot}
-
+    {#if dev}
       <div class="inspector-scroll">
         <DeviceHeader
           device={dev}
           options={store.options}
+          {renameTrigger}
           onSaveAlias={(key, alias) => void store.updateAlias(key, alias)}
           onUpdateOptions={(patch) => void store.updateOptions(patch)}
           onReset={(scope) => void store.reset(scope)}
@@ -77,9 +91,9 @@
             <HatCompass hats={snap.hats} />
           {/if}
 
-          {#if snap.buttonCount > 0}
+          {#if dev.category !== "keyboard" && (snap.buttonCount > 0 || snap.mouse !== null || snap.buttonsPressed.length > 0 || snap.buttonsLatched.length > 0)}
             <ButtonMatrix
-              buttonCount={snap.buttonCount}
+              deviceCategory={dev.category}
               pressed={snap.buttonsPressed}
               latched={snap.buttonsLatched}
               pressCounts={snap.buttonPressCounts}

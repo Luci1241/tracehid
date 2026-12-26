@@ -9,6 +9,9 @@
     mockModeEnabled,
     onSelect,
     onToggleMock,
+    onContextRename,
+    onContextClearAlias,
+    onContextReset,
   }: {
     devices: LogicalDeviceInfo[];
     selectedDeviceId: string | null;
@@ -16,22 +19,68 @@
     mockModeEnabled: boolean;
     onSelect: (id: string) => void;
     onToggleMock: (enabled: boolean) => void;
+    onContextRename: (deviceId: string) => void;
+    onContextClearAlias: (hardwareKey: string) => void;
+    onContextReset: (deviceId: string) => void;
   } = $props();
 
   let search = $state("");
+  let showSystemHid = $state(false);
+  let contextMenu = $state<{
+    x: number;
+    y: number;
+    device: LogicalDeviceInfo;
+  } | null>(null);
+
+  let hiddenSystemCount = $derived(
+    devices.filter((d) => !d.isInputDevice).length,
+  );
+
+  let visibleCount = $derived(
+    showSystemHid ? devices.length : devices.length - hiddenSystemCount,
+  );
 
   let filtered = $derived.by(() => {
+    const base = showSystemHid
+      ? devices
+      : devices.filter((d) => d.isInputDevice || d.id === selectedDeviceId);
     const q = search.trim().toLowerCase();
-    if (!q) return devices;
-    return devices.filter(
-      (d) =>
-        d.displayName.toLowerCase().includes(q) ||
-        d.resolvedName.toLowerCase().includes(q) ||
-        d.manufacturer.toLowerCase().includes(q) ||
-        `${d.vidHex}:${d.pidHex}`.toLowerCase().includes(q),
-    );
+    const list = !q
+      ? base
+      : base.filter(
+          (d) =>
+            d.displayName.toLowerCase().includes(q) ||
+            d.resolvedName.toLowerCase().includes(q) ||
+            d.manufacturer.toLowerCase().includes(q) ||
+            `${d.vidHex}:${d.pidHex}`.toLowerCase().includes(q),
+        );
+    return list.map((dev) => ({
+      dev,
+      act: activities.get(dev.id),
+      isSelected: dev.id === selectedDeviceId,
+    }));
   });
+
+  function openContextMenu(e: MouseEvent, dev: LogicalDeviceInfo) {
+    e.preventDefault();
+    const menuW = 196;
+    const menuH = 128;
+    const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
+    const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+    contextMenu = { x: Math.max(8, x), y: Math.max(8, y), device: dev };
+  }
+
+  function closeContextMenu() {
+    contextMenu = null;
+  }
 </script>
+
+<svelte:window
+  onclick={closeContextMenu}
+  onkeydown={(e) => {
+    if (e.key === "Escape") closeContextMenu();
+  }}
+/>
 
 <aside class="sidebar">
   <div class="brand">
@@ -50,7 +99,7 @@
       <div class="brand-name">TraceHID</div>
       <div class="brand-sub">Input Diagnostics</div>
     </div>
-    <span class="badge mono count">{devices.length}</span>
+    <span class="badge mono count">{visibleCount}</span>
   </div>
 
   <div class="search-wrap">
@@ -62,49 +111,54 @@
     />
   </div>
 
-  <div class="device-list">
+  <div class="device-list" onscroll={closeContextMenu}>
     {#if filtered.length === 0}
       <div class="empty-list">
         {devices.length === 0
-          ? "No HID devices detected yet."
-          : "No devices match your filter."}
+          ? "No HID input devices detected yet."
+          : "No input devices match your filter."}
       </div>
     {:else}
-      {#each filtered as dev (dev.id)}
-        {@const act = activities.get(dev.id)}
-        {@const isSelected = dev.id === selectedDeviceId}
+      {#each filtered as row (row.dev.id)}
         <button
           type="button"
-          class="device-item"
-          class:selected={isSelected}
-          onclick={() => onSelect(dev.id)}
+          class={row.isSelected ? "device-item selected" : "device-item"}
+          onclick={() => onSelect(row.dev.id)}
+          oncontextmenu={(e) => openContextMenu(e, row.dev)}
         >
           <div class="item-top">
-            <span class="pulse-dot" class:active={act?.active}></span>
-            <span class="dev-name" title={dev.displayName}>{dev.displayName}</span>
-            {#if act && act.pollingHz > 0.5}
-              <span class="hz-pill mono">{formatHz(act.pollingHz)}</span>
+            <span class={row.act?.active ? "pulse-dot active" : "pulse-dot"}></span>
+            <span class="dev-name" title={row.dev.displayName}>
+              {row.dev.displayName}
+            </span>
+            {#if row.act && row.act.pollingHz > 0.5}
+              <span class="hz-pill mono">{formatHz(row.act.pollingHz)}</span>
             {/if}
           </div>
 
-          {#if dev.customAlias}
-            <div class="hw-sub" title={dev.resolvedName}>{dev.resolvedName}</div>
+          {#if row.dev.customAlias}
+            <div class="hw-sub" title={row.dev.resolvedName}>
+              {row.dev.resolvedName}
+            </div>
           {/if}
 
           <div class="item-meta">
-            <span class="meta-vendor">{dev.manufacturer}</span>
-            <span class="mono meta-id">{dev.vidHex}:{dev.pidHex}</span>
+            <span class="meta-vendor">{row.dev.manufacturer}</span>
+            <span class="mono meta-id">{row.dev.vidHex}:{row.dev.pidHex}</span>
           </div>
 
           <div class="item-tags">
-            <span class="tag">{categoryLabel(dev.category)}</span>
-            {#if dev.disambiguator}
-              <span class="tag cyan mono">{dev.disambiguator}</span>
+            <span class="tag">{categoryLabel(row.dev.category)}</span>
+            {#if row.dev.disambiguator}
+              <span class="tag cyan mono">{row.dev.disambiguator}</span>
             {/if}
-            {#if dev.interfaces.length > 1}
-              <span class="tag">{dev.interfaces.length} ifaces</span>
+            {#if row.dev.interfaces.length > 1}
+              <span class="tag">{row.dev.interfaces.length} ifaces</span>
             {/if}
-            {#if dev.isMock}
+            {#if !row.dev.isInputDevice}
+              <span class="tag muted">SYSTEM</span>
+            {/if}
+            {#if row.dev.isMock}
               <span class="tag amber">DEMO</span>
             {/if}
           </div>
@@ -114,18 +168,76 @@
   </div>
 
   <div class="sidebar-footer">
+    {#if hiddenSystemCount > 0}
+      <button
+        type="button"
+        class={showSystemHid ? "btn footer-btn active" : "btn footer-btn"}
+        onclick={() => (showSystemHid = !showSystemHid)}
+        title="Show non-input system HIDs (PSUs, RGB controllers, AIO coolers, USB audio, vendor endpoints)"
+      >
+        <span>System HID (+{hiddenSystemCount}): {showSystemHid ? "ON" : "OFF"}</span>
+      </button>
+    {/if}
+
     <button
       type="button"
-      class="btn mock-toggle"
-      class:warn={mockModeEnabled}
+      class={mockModeEnabled ? "btn footer-btn warn" : "btn footer-btn"}
       onclick={() => onToggleMock(!mockModeEnabled)}
       title="Isolated virtual HOTAS (128 btn) & 4000 Hz mouse for testing without hardware"
     >
-      <span class="dot" class:on={mockModeEnabled}></span>
+      <span class={mockModeEnabled ? "dot on" : "dot"}></span>
       <span>Demo Devices (Mock): {mockModeEnabled ? "ON" : "OFF"}</span>
     </button>
   </div>
 </aside>
+
+{#if contextMenu}
+  <div
+    class="ctx-menu"
+    role="menu"
+    tabindex="-1"
+    style={`left: ${contextMenu.x}px; top: ${contextMenu.y}px;`}
+    onclick={(e) => e.stopPropagation()}
+    onkeydown={(e) => e.stopPropagation()}
+  >
+    <button
+      type="button"
+      class="ctx-item"
+      onclick={() => {
+        const id = contextMenu?.device.id;
+        closeContextMenu();
+        if (id) onContextRename(id);
+      }}
+    >
+      Rename / Set Alias…
+    </button>
+    {#if contextMenu.device.customAlias}
+      <button
+        type="button"
+        class="ctx-item"
+        onclick={() => {
+          const key = contextMenu?.device.hardwareKey;
+          closeContextMenu();
+          if (key) onContextClearAlias(key);
+        }}
+      >
+        Clear Custom Alias
+      </button>
+    {/if}
+    <div class="ctx-sep"></div>
+    <button
+      type="button"
+      class="ctx-item"
+      onclick={() => {
+        const id = contextMenu?.device.id;
+        closeContextMenu();
+        if (id) onContextReset(id);
+      }}
+    >
+      Reset Diagnostics
+    </button>
+  </div>
+{/if}
 
 <style>
   .sidebar {
@@ -336,12 +448,19 @@
     background: var(--accent-amber-dim);
   }
 
+  .tag.muted {
+    color: var(--text-muted);
+  }
+
   .sidebar-footer {
     padding: 10px 12px;
     border-top: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
 
-  .mock-toggle {
+  .footer-btn {
     width: 100%;
     justify-content: center;
     font-size: 11.5px;
@@ -357,5 +476,42 @@
   .dot.on {
     background: var(--accent-amber);
     box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
+  }
+
+  .ctx-menu {
+    position: fixed;
+    z-index: 200;
+    min-width: 184px;
+    padding: 5px;
+    border-radius: var(--radius-sm);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-strong);
+    box-shadow: 0 12px 30px rgba(0, 0, 0, 0.55);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  .ctx-item {
+    width: 100%;
+    text-align: left;
+    padding: 7px 10px;
+    border: none;
+    border-radius: 4px;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .ctx-item:hover {
+    background: var(--accent-cyan-dim);
+    color: var(--accent-cyan);
+  }
+
+  .ctx-sep {
+    height: 1px;
+    background: var(--border-subtle);
+    margin: 3px 4px;
   }
 </style>

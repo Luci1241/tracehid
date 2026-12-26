@@ -9,6 +9,23 @@
     axes: AxisState[];
     onReset: (scope: ResetScope) => void;
   } = $props();
+
+  let axisViews = $derived(
+    axes.map((axis) => {
+      const valPct = axisMarkerPercent(axis.raw, axis.logicalMin, axis.logicalMax);
+      const minPct = axisMarkerPercent(axis.observedMin, axis.logicalMin, axis.logicalMax);
+      const maxPct = axisMarkerPercent(axis.observedMax, axis.logicalMin, axis.logicalMax);
+      return {
+        axis,
+        valPct,
+        obsStyle: `left: ${minPct}%; width: ${Math.max(1, maxPct - minPct)}%`,
+        fillStyle: axis.bipolar
+          ? `left: ${Math.min(50, valPct)}%; width: ${Math.abs(valPct - 50)}%`
+          : `left: 0%; width: ${valPct}%`,
+        thumbStyle: `left: ${valPct}%`,
+      };
+    }),
+  );
 </script>
 
 <section class="panel">
@@ -24,36 +41,27 @@
   </div>
 
   <div class="axes-grid">
-    {#each axes as axis (axis.id)}
-      {@const valPct = axisMarkerPercent(axis.raw, axis.logicalMin, axis.logicalMax)}
-      {@const minPct = axisMarkerPercent(axis.observedMin, axis.logicalMin, axis.logicalMax)}
-      {@const maxPct = axisMarkerPercent(axis.observedMax, axis.logicalMin, axis.logicalMax)}
+    {#each axisViews as view (view.axis.id)}
       <div class="axis-card">
         <div class="axis-top">
-          <span class="axis-name">{axis.name}</span>
-          <span class="axis-norm mono">{formatAxisPct(axis.normalized, axis.bipolar)}</span>
+          <span class="axis-name">{view.axis.name}</span>
+          <span class="axis-norm mono">
+            {formatAxisPct(view.axis.normalized, view.axis.bipolar)}
+          </span>
         </div>
 
         <div class="bar-track">
-          <div
-            class="obs-span"
-            style={`left: ${minPct}%; width: ${Math.max(1, maxPct - minPct)}%`}
-          ></div>
-          {#if axis.bipolar}
+          <div class="obs-span" style={view.obsStyle}></div>
+          {#if view.axis.bipolar}
             <div class="center-tick"></div>
-            <div
-              class="bar-fill"
-              style={`left: ${Math.min(50, valPct)}%; width: ${Math.abs(valPct - 50)}%`}
-            ></div>
-          {:else}
-            <div class="bar-fill" style={`left: 0%; width: ${valPct}%`}></div>
           {/if}
-          <div class="bar-thumb" style={`left: ${valPct}%`}></div>
+          <div class="bar-fill" style={view.fillStyle}></div>
+          <div class="bar-thumb" style={view.thumbStyle}></div>
         </div>
 
         <div class="axis-meta mono">
-          <span>RAW {axis.raw}</span>
-          <span class="range">[{axis.logicalMin}..{axis.logicalMax}]</span>
+          <span>RAW {view.axis.raw}</span>
+          <span class="range">[{view.axis.logicalMin}..{view.axis.logicalMax}]</span>
         </div>
       </div>
     {/each}

@@ -3,6 +3,31 @@
   import type { HatState } from "../types";
 
   let { hats }: { hats: HatState[] } = $props();
+
+  const COMPASS_POINTS = [0, 45, 90, 135, 180, 225, 270, 315].map((deg) => {
+    const rad = ((deg - 90) * Math.PI) / 180;
+    return {
+      deg,
+      x: 50 + Math.cos(rad) * 32,
+      y: 50 + Math.sin(rad) * 32,
+    };
+  });
+
+  function needleEnd(angleDeg: number): { x2: number; y2: number } {
+    const rad = ((angleDeg - 90) * Math.PI) / 180;
+    return {
+      x2: 50 + Math.cos(rad) * 28,
+      y2: 50 + Math.sin(rad) * 28,
+    };
+  }
+
+  let hatViews = $derived(
+    hats.map((hat) => ({
+      hat,
+      needle: hat.angleDeg === null ? null : needleEnd(hat.angleDeg),
+      compassLabel: hatCompassLabel(hat.angleDeg),
+    })),
+  );
 </script>
 
 <section class="panel">
@@ -10,29 +35,24 @@
     <h2 class="panel-title">POV Hats ({hats.length})</h2>
   </div>
   <div class="hats-row">
-    {#each hats as hat (hat.id)}
-      {@const angle = hat.angleDeg}
+    {#each hatViews as view (view.hat.id)}
       <div class="hat-card">
         <svg viewBox="0 0 100 100" width="96" height="96">
           <circle cx="50" cy="50" r="42" fill="#0b0e14" stroke="#232d42" stroke-width="2" />
-          {#each [0, 45, 90, 135, 180, 225, 270, 315] as deg (deg)}
-            {@const rad = ((deg - 90) * Math.PI) / 180}
-            {@const x = 50 + Math.cos(rad) * 32}
-            {@const y = 50 + Math.sin(rad) * 32}
+          {#each COMPASS_POINTS as pt (pt.deg)}
             <circle
-              cx={x}
-              cy={y}
-              r={angle === deg ? 7 : 3.5}
-              fill={angle === deg ? "#22d3ee" : "#2d3a55"}
+              cx={pt.x}
+              cy={pt.y}
+              r={view.hat.angleDeg === pt.deg ? 7 : 3.5}
+              fill={view.hat.angleDeg === pt.deg ? "#22d3ee" : "#2d3a55"}
             />
           {/each}
-          {#if angle !== null}
-            {@const rad = ((angle - 90) * Math.PI) / 180}
+          {#if view.needle}
             <line
               x1="50"
               y1="50"
-              x2={50 + Math.cos(rad) * 28}
-              y2={50 + Math.sin(rad) * 28}
+              x2={view.needle.x2}
+              y2={view.needle.y2}
               stroke="#22d3ee"
               stroke-width="3"
               stroke-linecap="round"
@@ -42,7 +62,7 @@
             cx="50"
             cy="50"
             r="11"
-            fill={angle === null ? "#10b981" : "#171e2e"}
+            fill={view.hat.angleDeg === null ? "#10b981" : "#171e2e"}
             stroke="#2d3a55"
             stroke-width="1.5"
           />
@@ -52,15 +72,15 @@
             text-anchor="middle"
             font-size="10"
             font-weight="700"
-            fill={angle === null ? "#041016" : "#e6edf7"}
+            fill={view.hat.angleDeg === null ? "#041016" : "#e6edf7"}
           >
-            {hatCompassLabel(angle)}
+            {view.compassLabel}
           </text>
         </svg>
         <div class="hat-meta">
-          <div class="hat-name">{hat.name}</div>
+          <div class="hat-name">{view.hat.name}</div>
           <div class="hat-deg mono">
-            {angle === null ? "Centered" : `${angle}°`} (raw {hat.raw})
+            {view.hat.angleDeg === null ? "Centered" : `${view.hat.angleDeg}°`} (raw {view.hat.raw})
           </div>
         </div>
       </div>

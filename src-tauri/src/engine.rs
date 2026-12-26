@@ -110,7 +110,12 @@ impl EngineState {
         for dev in &self.inventory {
             valid_ids.push(dev.id.clone());
             let entry = self.telemetry.ensure_device(&dev.id);
-            let max_buttons: usize = dev.interfaces.iter().map(|i| i.button_count).sum();
+            let max_buttons: usize = dev
+                .interfaces
+                .iter()
+                .filter(|i| i.is_primary_input)
+                .map(|i| i.button_count)
+                .sum();
             if max_buttons > 0 {
                 entry.ensure_button_count(max_buttons);
             }
@@ -130,12 +135,19 @@ impl EngineState {
 
         self.telemetry.retain_devices(&valid_ids);
 
+        let first_input_id = self
+            .inventory
+            .iter()
+            .find(|d| d.is_input_device)
+            .or_else(|| self.inventory.first())
+            .map(|d| d.id.clone());
+
         if let Some(ref sel) = self.selected_device_id {
             if !valid_ids.contains(sel) {
-                self.selected_device_id = valid_ids.first().cloned();
+                self.selected_device_id = first_input_id;
             }
         } else {
-            self.selected_device_id = valid_ids.first().cloned();
+            self.selected_device_id = first_input_id;
         }
     }
 
@@ -184,30 +196,13 @@ impl EngineState {
             } => {
                 if let Some(dev_id) = self.interface_to_device.get(&interface_id).cloned() {
                     let is_selected = self.selected_device_id.as_deref() == Some(dev_id.as_str());
-                    let mut mask = 0u16;
-                    // Map Win32 RI_MOUSE_* button flags into compact L/R/M/X1/X2 mask
-                    if (button_flags & 0x0001) != 0 {
-                        mask |= 1 << 0;
-                    }
-                    if (button_flags & 0x0004) != 0 {
-                        mask |= 1 << 1;
-                    }
-                    if (button_flags & 0x0010) != 0 {
-                        mask |= 1 << 2;
-                    }
-                    if (button_flags & 0x0040) != 0 {
-                        mask |= 1 << 3;
-                    }
-                    if (button_flags & 0x0100) != 0 {
-                        mask |= 1 << 4;
-                    }
                     self.telemetry.ensure_device(&dev_id).record_mouse_report(
                         timestamp_us,
                         dx,
                         dy,
                         wheel_v,
                         wheel_h,
-                        mask,
+                        button_flags,
                         log_raw && is_selected,
                     );
                     self.telemetry.mark_dirty();

@@ -50,6 +50,7 @@ export interface LogicalDeviceInfo {
   serial: string | null;
   location: string | null;
   disambiguator: string | null;
+  isInputDevice: boolean;
   isMock: boolean;
   interfaces: HidInterfaceInfo[];
 }

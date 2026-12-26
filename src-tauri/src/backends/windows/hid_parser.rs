@@ -68,6 +68,16 @@ pub fn hid_usage_label(usage_page: u16, usage: u16) -> String {
     }
 }
 
+/// Returns true only for standard HID axis/hat usages (excludes vendor pages like `0x00FF` and `0xFF00..=0xFFFF`).
+pub fn is_standard_axis_usage(usage_page: u16, usage: u16) -> bool {
+    match usage_page {
+        0x01 => (0x30..=0x39).contains(&usage), // X, Y, Z, Rx, Ry, Rz, Slider, Dial, Wheel, Hat Switch
+        0x02 => true,                           // Simulation Controls (Throttle, Rudder, Brake, etc.)
+        0x05 => true,                           // Game Controls
+        _ => false,
+    }
+}
+
 pub fn axis_name_for_usage(usage_page: u16, usage: u16) -> (String, bool) {
     match (usage_page, usage) {
         (0x01, 0x30) => ("X".into(), true),
@@ -126,6 +136,10 @@ impl ParsedHidCaps {
                     == HIDP_STATUS_SUCCESS
                 {
                     for bc in btn_caps.iter().take(len as usize) {
+                        // Only map genuine HID Button Page (0x09) usages; skip Consumer/Keyboard/Vendor pages.
+                        if bc.UsagePage != 0x09 {
+                            continue;
+                        }
                         let (umin, umax) = if bc.IsRange.as_bool() {
                             (bc.Anonymous.Range.UsageMin, bc.Anonymous.Range.UsageMax)
                         } else {
@@ -158,10 +172,6 @@ impl ParsedHidCaps {
                     == HIDP_STATUS_SUCCESS
                 {
                     for vc in val_caps.iter().take(len as usize) {
-                        // Skip vendor-defined mystery bytes unless it's a standard input axis page.
-                        if vc.UsagePage >= 0xFF00 {
-                            continue;
-                        }
                         let (umin, umax) = if vc.IsRange.as_bool() {
                             (vc.Anonymous.Range.UsageMin, vc.Anonymous.Range.UsageMax)
                         } else {
@@ -169,6 +179,9 @@ impl ParsedHidCaps {
                             (u, u)
                         };
                         for usage in umin..=umax {
+                            if !is_standard_axis_usage(vc.UsagePage, usage) {
+                                continue;
+                            }
                             let is_hat = vc.UsagePage == 0x01 && usage == 0x39;
                             let id = ((vc.UsagePage as u32) << 16)
                                 | (usage as u32)
@@ -318,5 +331,17 @@ mod tests {
         assert_eq!(axis_name_for_usage(0x01, 0x36), ("Slider".into(), false));
         assert_eq!(axis_name_for_usage(0x02, 0xBA), ("Rudder".into(), true));
         assert_eq!(axis_name_for_usage(0x02, 0xBB), ("Throttle".into(), false));
+    }
+
+    #[test]
+    fn filters_vendor_and_page_00ff_axes() {
+        assert!(!is_standard_axis_usage(0x00FF, 0x01));
+        assert!(!is_standard_axis_usage(0x00FF, 0x05));
+        assert!(!is_standard_axis_usage(0xFF00, 0x01));
+        assert!(!is_standard_axis_usage(0x000C, 0x01));
+        assert!(is_standard_axis_usage(0x01, 0x30));
+        assert!(is_standard_axis_usage(0x01, 0x36));
+        assert!(is_standard_axis_usage(0x01, 0x39));
+        assert!(is_standard_axis_usage(0x02, 0xBB));
     }
 }

@@ -49,8 +49,7 @@
       {/if}
       <button
         type="button"
-        class="btn"
-        class:active={enabled}
+        class={enabled ? "btn active" : "btn"}
         onclick={() => onToggleEnabled(!enabled)}
       >
         {enabled ? "Hide Log" : "Enable Raw Log"}

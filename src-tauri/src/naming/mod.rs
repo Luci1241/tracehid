@@ -120,6 +120,7 @@ pub fn is_generic_os_name(name: &str) -> bool {
         "standard ps/2 keyboard",
         "ps/2 compatible mouse",
         "xinput compatible hid device",
+        "hid vhf driver",
         "microsoft",
         "unknown",
         "unknown device",
@@ -404,6 +405,22 @@ pub fn group_composite_interfaces(
             })
             .collect();
 
+        let is_input_device = if primary.is_mock {
+            true
+        } else {
+            let any_primary = group.iter().any(|i| i.is_primary_input);
+            let any_standard_controls = group.iter().any(|i| {
+                matches!(i.usage_page, 0x01 | 0x02 | 0x05)
+                    && i.usage != 0x80
+                    && (i.axis_count > 0 || i.button_count > 0 || i.hat_count > 0)
+            });
+            if primary.vid == 0 && primary.pid == 0 && !any_primary {
+                false
+            } else {
+                any_primary || any_standard_controls
+            }
+        };
+
         devices.push(LogicalDeviceInfo {
             id: format!("dev-{}", short_hash(&gkey)),
             hardware_key,
@@ -421,6 +438,7 @@ pub fn group_composite_interfaces(
             serial,
             location,
             disambiguator: None,
+            is_input_device,
             is_mock: primary.is_mock,
             interfaces: iface_infos,
         });
@@ -537,6 +555,7 @@ mod tests {
             "Game Controller 2",
             "(Standard system devices)",
             "XINPUT compatible HID device",
+            "HID VHF Driver",
         ] {
             assert!(is_generic_os_name(bad), "expected generic rejection for {bad:?}");
         }
@@ -682,5 +701,79 @@ mod tests {
         assert_ne!(devs[0].disambiguator, devs[1].disambiguator);
         assert!(devs[0].disambiguator.is_some());
         assert!(devs[1].disambiguator.is_some());
+    }
+
+    #[test]
+    fn classifies_system_hid_vs_real_input_devices() {
+        let aliases = AliasStore::in_memory_empty();
+        let ifaces = vec![
+            // Real HOTAS joystick
+            make_iface(
+                "hotas_0",
+                Some("{aaaa1111-1111-1111-1111-111111111111}"),
+                0x044F,
+                0x0404,
+                Some("Throttle - HOTAS Warthog"),
+                None,
+                None,
+                None,
+                0x01,
+                0x04,
+                true,
+            ),
+            // Corsair PSU vendor telemetry
+            make_iface(
+                "psu_0",
+                Some("{bbbb2222-2222-2222-2222-222222222222}"),
+                0x1B1C,
+                0x1C1E,
+                Some("HX1000i Power Supply"),
+                None,
+                None,
+                None,
+                0xFF00,
+                0x01,
+                false,
+            ),
+            // MSI Mystic Light RGB controller
+            make_iface(
+                "rgb_0",
+                Some("{cccc3333-3333-3333-3333-333333333333}"),
+                0x1462,
+                0x7D89,
+                Some("MYSTIC LIGHT"),
+                None,
+                None,
+                None,
+                0x00FF,
+                0x01,
+                false,
+            ),
+            // Ghost 0000:0000 virtual device
+            make_iface(
+                "ghost_0",
+                Some("{dddd4444-4444-4444-4444-444444444444}"),
+                0x0000,
+                0x0000,
+                None,
+                None,
+                None,
+                None,
+                0x000C,
+                0x01,
+                false,
+            ),
+        ];
+
+        let devs = group_composite_interfaces(ifaces, &aliases);
+        let hotas = devs.iter().find(|d| d.vid == 0x044F).unwrap();
+        let psu = devs.iter().find(|d| d.vid == 0x1B1C).unwrap();
+        let rgb = devs.iter().find(|d| d.vid == 0x1462).unwrap();
+        let ghost = devs.iter().find(|d| d.vid == 0x0000).unwrap();
+
+        assert!(hotas.is_input_device);
+        assert!(!psu.is_input_device);
+        assert!(!rgb.is_input_device);
+        assert!(!ghost.is_input_device);
     }
 }

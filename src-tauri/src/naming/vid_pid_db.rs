@@ -107,6 +107,8 @@ pub fn lookup_vid_pid(vid: u16, pid: u16) -> Option<KnownProduct> {
         (0x046D, 0xC215) => ("Logitech", "Logitech Extreme 3D Pro", DeviceCategory::FlightStick),
         (0x046D, 0x2221) => ("Logitech G", "X56 Rhino Stick", DeviceCategory::FlightStick),
         (0x046D, 0xA221) => ("Logitech G", "X56 Rhino Throttle", DeviceCategory::Throttle),
+        (0x046D, 0x405F) => ("Logitech", "Logitech Wireless Device (Unifying)", DeviceCategory::GenericHid),
+        (0x046D, 0x4079) => ("Logitech", "Logitech Wireless Receiver", DeviceCategory::GenericHid),
 
         // --- Razer (0x1532) ---
         (0x1532, 0x00C0) | (0x1532, 0x00C1) => ("Razer", "Razer Viper V3 Pro", DeviceCategory::Mouse),
@@ -184,6 +186,8 @@ pub fn lookup_vendor(vid: u16) -> Option<&'static str> {
         0x1D50 => "OpenMoko",
         0x2341 => "Arduino",
         0x16C0 => "Van Ooijen / Teensy",
+        0x1462 => "MSI",
+        0x0DB0 => "MSI Audio",
         _ => return None,
     };
     Some(vendor)

@@ -23,7 +23,7 @@ export class InputStore {
   activities = $state.raw<Map<string, DeviceActivitySummary>>(new Map());
   snapshot = $state.raw<DeviceSnapshot | null>(null);
   options = $state<CaptureOptions>({
-    backgroundMouseKeyboard: false,
+    backgroundMouseKeyboard: true,
     rawLogEnabled: false,
     mockModeEnabled: false,
   });

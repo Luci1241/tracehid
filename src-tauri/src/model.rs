@@ -71,6 +71,7 @@ pub struct LogicalDeviceInfo {
     pub serial: Option<String>,
     pub location: Option<String>,
     pub disambiguator: Option<String>,
+    pub is_input_device: bool,
     pub is_mock: bool,
     pub interfaces: Vec<HidInterfaceInfo>,
 }
@@ -213,12 +214,22 @@ pub struct TelemetryFrame {
     pub selected_snapshot: Option<DeviceSnapshot>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaptureOptions {
     pub background_mouse_keyboard: bool,
     pub raw_log_enabled: bool,
     pub mock_mode_enabled: bool,
+}
+
+impl Default for CaptureOptions {
+    fn default() -> Self {
+        Self {
+            background_mouse_keyboard: true,
+            raw_log_enabled: false,
+            mock_mode_enabled: false,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

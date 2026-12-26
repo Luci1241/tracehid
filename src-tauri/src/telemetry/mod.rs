@@ -282,7 +282,7 @@ impl DeviceTelemetry {
         dy: i32,
         wheel_v: i32,
         wheel_h: i32,
-        buttons_mask: u16,
+        ri_button_flags: u16,
         log_raw: bool,
     ) {
         let delta_us = self.polling.record_packet(timestamp_us);
@@ -295,7 +295,24 @@ impl DeviceTelemetry {
         mouse.total_dy = mouse.total_dy.saturating_add(dy as i64);
         mouse.wheel_v = mouse.wheel_v.saturating_add(wheel_v);
         mouse.wheel_h = mouse.wheel_h.saturating_add(wheel_h);
-        mouse.buttons_mask = buttons_mask;
+
+        // Win32 Raw Input `usButtonFlags` sends DOWN/UP transitions, not full held state.
+        let mut mask = mouse.buttons_mask;
+        for (bit, (down_flag, up_flag)) in [
+            (0u16, (0x0001u16, 0x0002u16)),
+            (1u16, (0x0004u16, 0x0008u16)),
+            (2u16, (0x0010u16, 0x0020u16)),
+            (3u16, (0x0040u16, 0x0080u16)),
+            (4u16, (0x0100u16, 0x0200u16)),
+        ] {
+            if (ri_button_flags & down_flag) != 0 {
+                mask |= 1 << bit;
+            }
+            if (ri_button_flags & up_flag) != 0 {
+                mask &= !(1 << bit);
+            }
+        }
+        mouse.buttons_mask = mask;
         mouse.velocity_px_s = if delta_us > 0 {
             let dist = ((dx as f32).powi(2) + (dy as f32).powi(2)).sqrt();
             dist * (1_000_000.0 / delta_us as f32)
@@ -303,24 +320,20 @@ impl DeviceTelemetry {
             0.0
         };
 
-        // Mirror mouse buttons into the standard button matrix (L/R/M/X1/X2)
-        let mut pressed = Vec::new();
-        for bit in 0..5u16 {
-            if (buttons_mask & (1 << bit)) != 0 {
-                pressed.push(bit + 1);
-            }
-        }
+        // Mirror held mouse buttons into the standard button tracker (M1..M5)
         self.ensure_button_count(5);
         let mut new_pressed = [0u64; 4];
-        for btn in pressed {
-            let zero = (btn - 1) as usize;
-            let word = zero / 64;
-            let b = zero % 64;
-            new_pressed[word] |= 1u64 << b;
-            if (self.buttons_pressed[word] & (1u64 << b)) == 0 {
-                self.button_press_counts[zero] = self.button_press_counts[zero].saturating_add(1);
+        for bit in 0..5u16 {
+            if (mask & (1 << bit)) != 0 {
+                let zero = bit as usize;
+                let word = zero / 64;
+                let b = zero % 64;
+                new_pressed[word] |= 1u64 << b;
+                if (self.buttons_pressed[word] & (1u64 << b)) == 0 {
+                    self.button_press_counts[zero] = self.button_press_counts[zero].saturating_add(1);
+                }
+                self.buttons_latched[word] |= 1u64 << b;
             }
-            self.buttons_latched[word] |= 1u64 << b;
         }
         self.buttons_pressed = new_pressed;
 
@@ -333,7 +346,7 @@ impl DeviceTelemetry {
                 interface_label: "Mouse".to_string(),
                 len: 8,
                 hex: format!(
-                    "DX:{dx:+} DY:{dy:+} WV:{wheel_v:+} WH:{wheel_h:+} BTN:0x{buttons_mask:02X}"
+                    "DX:{dx:+} DY:{dy:+} WV:{wheel_v:+} WH:{wheel_h:+} BTN:0x{mask:02X}"
                 ),
             });
         }
@@ -610,5 +623,22 @@ mod tests {
         let snap = frame.selected_snapshot.unwrap();
         assert_eq!(snap.raw_packets.len(), RAW_PACKET_RING_CAPACITY);
         assert_eq!(snap.raw_packets.last().unwrap().seq, 400);
+    }
+
+    #[test]
+    fn mouse_buttons_persist_across_move_packets_until_release() {
+        let mut dev = DeviceTelemetry::new("dev-mouse".into());
+        // M1 down
+        dev.record_mouse_report(1_000, 0, 0, 0, 0, 0x0001, false);
+        assert_eq!(dev.snapshot(1_500, false).buttons_pressed, vec![1]);
+        // Move with flags = 0 -> M1 must stay pressed!
+        dev.record_mouse_report(2_000, 5, -3, 0, 0, 0x0000, false);
+        assert_eq!(dev.snapshot(2_500, false).buttons_pressed, vec![1]);
+        assert_eq!(dev.snapshot(2_500, false).button_press_counts[0], 1);
+        // M1 up
+        dev.record_mouse_report(3_000, 0, 0, 0, 0, 0x0002, false);
+        let after = dev.snapshot(3_500, false);
+        assert!(after.buttons_pressed.is_empty());
+        assert_eq!(after.buttons_latched, vec![1]);
     }
 }

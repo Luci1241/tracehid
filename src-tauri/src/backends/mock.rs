@@ -1,7 +1,9 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(not(windows))]
+use std::time::Instant;
 
 use crate::backends::BackendEvent;
 use crate::model::ConnectionType;
@@ -105,13 +107,25 @@ impl MockGenerator {
         let handle = thread::Builder::new()
             .name("tracehid-mock-demo".into())
             .spawn(move || {
-                let start = Instant::now();
+                #[cfg(not(windows))]
+                let epoch = std::sync::OnceLock::<Instant>::new();
+                let now_us = || -> u64 {
+                    #[cfg(windows)]
+                    {
+                        crate::backends::windows::monotonic_now_us()
+                    }
+                    #[cfg(not(windows))]
+                    {
+                        epoch.get_or_init(Instant::now).elapsed().as_micros() as u64
+                    }
+                };
                 let mut tick: u64 = 0;
+                let mut prev_mock_click = false;
 
-                // Batch simulated packets at ~125 Hz wall sleep while stamping accurate
+                // Batch simulated packets at ~125 Hz wall sleep while stamping QPC-aligned
                 // microsecond intervals (500 Hz HOTAS + 4000 Hz mouse).
                 while flag.load(Ordering::Relaxed) {
-                    let base_us = start.elapsed().as_micros() as u64;
+                    let base_us = now_us();
                     let phase = (base_us as f64) / 1_000_000.0;
 
                     // Simulated VKB Gunfighter (500 Hz equivalent ticks: 4 samples per 8ms batch)
@@ -195,12 +209,19 @@ impl MockGenerator {
 
                     // Simulated 4000 Hz gaming mouse (32 samples per 8ms batch, ~250 µs +/- tiny jitter)
                     let mut m_ts = base_us;
+                    let want_click = (tick / 50) % 2 == 0;
                     for m in 0..32u64 {
                         let jitter = ((tick.wrapping_mul(31).wrapping_add(m * 17)) % 19) as i64 - 9;
                         m_ts = m_ts.saturating_add((250i64 + jitter).max(200) as u64);
                         let dx = ((phase * 4.0 + m as f64 * 0.05).cos() * 6.0) as i32;
                         let dy = ((phase * 6.0 + m as f64 * 0.05).sin() * 4.0) as i32;
-                        let btn = if (tick / 50) % 2 == 0 { 0x01 } else { 0x00 };
+                        // Emit Win32 Raw Input button DOWN/UP transitions (0x0001 / 0x0002)
+                        let btn_flags = if m == 0 && want_click != prev_mock_click {
+                            prev_mock_click = want_click;
+                            if want_click { 0x0001 } else { 0x0002 }
+                        } else {
+                            0x0000
+                        };
                         let _ = sender.send(BackendEvent::MouseReport {
                             interface_id: MOCK_MOUSE_IFACE.to_string(),
                             timestamp_us: m_ts,
@@ -208,7 +229,7 @@ impl MockGenerator {
                             dy,
                             wheel_v: 0,
                             wheel_h: 0,
-                            button_flags: btn,
+                            button_flags: btn_flags,
                         });
                     }
 
